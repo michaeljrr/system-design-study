@@ -159,4 +159,20 @@ flow('ws-scale', 'Scaling WebSockets: finding the right server', `
   ['+s>g2>b', 'The service forwards it to Gateway 2, which pushes it down Bob’s open connection.', { b: 'delivered' }],
   ['!g2>b', 'Gateway 2 crashes, and 500,000 clients reconnect at once. They must wait a <b>random time first (jitter)</b>, or they knock over the next gateway.', { g2: 'crashed' }],
   ['+b>g2>r', 'After reconnecting, Bob sends the ID of the last message he has, and the server sends what he missed from the database. <b>Push is for speed, the database is the truth.</b>', { b: 'last seen: 41' }]]);
+
+def('schema-evolution', { title: 'Changing a message while old and new code both run', key: { a: 'on the wire', g: 'read correctly', w: 'unknown or missing, handled', b: 'wrong meaning' }, want: 'old: Ada,36 skips 3 | new: email –, | reused: age 91234567',
+  run(f) {
+    const v1 = { 1: 'name', 2: 'age' }, v2 = { 1: 'name', 2: 'age', 3: 'email' }, bad = { 1: 'name', 2: 'phone' };
+    const enc = (s, o) => Object.entries(s).filter(([, n]) => o[n] !== undefined).map(([t, n]) => [+t, o[n]]);
+    const dec = (s, m) => { const o = {}, skip = []; Object.values(s).forEach(n => { o[n] = '–'; }); m.forEach(([t, x]) => { if (s[t]) o[s[t]] = x; else skip.push(t); }); return { o, skip }; };
+    const v = (m, c, r, rc) => [L('message: field number = value', m.map(([t, x]) => `${t} = ${x}`), { c }), M('what the reader understands', r || { '…': ' ' }, { c: rc || {} })];
+    const a = enc(v1, { name: 'Ada', age: 36 }), b = enc(v2, { name: 'Ada', age: 36, email: 'ada@x.org' });
+    f(0, 'Compact formats such as Protobuf do not send field <i>names</i>, only <b>numbers</b>. Both sides have the list: 1 = name, 2 = age.', ...v(a, () => 'a'));
+    f(0, 'During a deployment, old and new code run <b>at the same time</b>, and old messages wait in queues and files. Version 2 adds <code>3 = email</code>.', ...v(b, () => 'a'));
+    const r1 = dec(v1, b); f(0, `<b>Old code reads a new message</b> (forward compatible). It does not know field ${r1.skip}, so it skips it. All fine.`, ...v(b, i => r1.skip.includes(b[i][0]) ? 'w' : 'g', r1.o, { name: 'g', age: 'g' }));
+    const r2 = dec(v2, a); f(0, '<b>New code reads an old message</b> (backward compatible). The email is missing, so it gets a default value. So a new field must be <b>optional</b>.', ...v(a, () => 'g', r2.o, { name: 'g', age: 'g', email: 'w' }));
+    const c = enc(bad, { name: 'Ada', phone: 91234567 }); f(0, 'Now the mistake. Someone deletes <code>age</code> and gives its number <b>2</b> to the new field <code>phone</code>.', ...v(c, i => i === 1 ? 'b' : 'a'));
+    const r3 = dec(v1, c); f(0, `Old code still thinks 2 = age, so Ada is now ${r3.o.age.toLocaleString('en-US')} years old. No error message, just <b>wrong data</b>.`, ...v(c, i => i === 1 ? 'b' : 'g', r3.o, { name: 'g', age: 'b' }));
+    f(0, '<b>Rules:</b> add only optional fields, never reuse a number, never change a type. To remove a field, stop using it and mark its number as reserved.', ...v(b, () => 'g', dec(v2, b).o, { name: 'g', age: 'g', email: 'g' }));
+    return `old: ${r1.o.name},${r1.o.age} skips ${r1.skip} | new: email ${r2.o.email}, | reused: age ${r3.o.age}`; } });
 })();

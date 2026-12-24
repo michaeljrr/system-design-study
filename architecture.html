@@ -83,6 +83,16 @@
 </table></div>
 <p>Use row-level security as a second safety net, and limits per tenant against <b>noisy neighbours</b>.</p>
 
+<h2 id="managed-service-or-run-it-yourself">Managed service or run it yourself?</h2>
+<div class="table-wrap"><table>
+<tr><th></th><th>Managed (RDS, S3, BigQuery)</th><th>Run it yourself</th></tr>
+<tr><td>Good</td><td>Backups, failover and updates are done for you; grows on demand</td><td>Full control, any setting, may be cheaper at steady high load</td></tr>
+<tr><td>Bad</td><td>Hard to leave, fewer settings, you wait when it is down</td><td>You need the people, also at 3 a.m.</td></tr>
+<tr><td>Choose when</td><td><b>Default</b>, above all for small teams and uneven load</td><td>It is your core business, or rules forbid the cloud</td></tr>
+</table></div>
+<p><b>Storage and compute apart:</b> many cloud databases (Aurora, Snowflake, BigQuery) keep the data in a shared, replicated storage layer, and the query machines hold only caches. So you can add or stop machines without moving data. Cost: a network hop on each cache miss.</p>
+<p><b>Easy to live with:</b> interviewers also like to hear about <i>maintainability</i>. Can others <b>operate</b> it (metrics, runbooks), <b>understand</b> it (few parts) and <b>change</b> it (small, reversible steps)?</p>
+
 <h2 id="cost">Cost</h2>
 <p>Mention it: it impresses. Typical big items are network traffic out of the cloud (hence CDN), idle servers, forgotten storage, and logs. Levers: move old data to cheaper storage classes, spot machines for interruptible jobs, compress, sample.</p>
 

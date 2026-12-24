@@ -22,6 +22,14 @@
 <li>The choice is made <b>per operation</b>, not per company. DynamoDB and Cassandra let you choose with every request.</li>
 </ul>
 
+<h2 id="partial-failure-you-cannot-know">Partial failure: you cannot know</h2>
+<div class="anim" id="anim-timeout-unknown" data-anim="timeout-unknown"></div>
+<ul>
+<li>A <b>timeout is a guess</b>, not proof. Too short: you declare healthy nodes dead and add load. Too long: users wait.</li>
+<li>A node cannot trust its own view either. After a long pause it may still believe it is the leader. So the <b>majority</b> decides, not the node.</li>
+<li>All this assumes nodes that crash or are slow, but <b>do not lie</b>. If they may lie (<b>Byzantine</b> faults, as in public blockchains), you need 3f + 1 nodes to survive f liars. Inside your own data centre, checksums and authentication are enough.</li>
+</ul>
+
 <h2 id="consistency-levels-strongest-first">Consistency levels, strongest first</h2>
 <div class="table-wrap"><table>
 <tr><th>Level</th><th>Promise</th><th>Cost</th><th>Example</th></tr>
@@ -50,6 +58,7 @@
 <ul>
 <li>2f + 1 machines survive f failures: 3 survive 1, 5 survive 2.</li>
 <li>Every write needs a majority, so it costs one round trip. Keep the members near each other.</li>
+<li>What it really produces is <b>one log in the same order for everyone</b> (total order). From such a log you can build a lock, a leader, a unique name or a replicated database.</li>
 <li><b>Do not store your main data in it.</b> etcd and ZooKeeper hold small, vital facts: who is leader, configuration, locks. Large databases run one Raft group <i>per shard</i>.</li>
 </ul>
 <div class="callout tip"><span class="label">In the interview</span>You never need to build consensus. Say "I'd use etcd or ZooKeeper for leader election", and be able to explain majority, terms and why 3 or 5.</div>
@@ -69,6 +78,10 @@
 
 <h2 id="crdts">CRDTs</h2>
 <p>Data types that merge without conflicts in any order. Example <b>G-counter</b>: each node counts only its own increments, merging takes the maximum per node, and the value is the sum. Used for counters across regions, shared text, and shopping carts.</p>
+
+<h2 id="local-first-apps">Local-first apps</h2>
+<p>The app reads and writes a database <b>on the device</b>, and a sync engine exchanges the changes in the background. It feels instant and works offline (notes, design tools, calendars). Merging is done by CRDTs or by the server's order.</p>
+<p><b>Edge cases:</b> rules that need everybody, such as "only one booking", cannot be checked offline: accept it as <i>pending</i> and let the server confirm · access is taken away while someone is offline · an old app version returns after months with old data formats · the first sync must not load everything.</p>
 
 <h2 id="interview-questions">Interview questions</h2>
 <details class="sol"><summary>Is your system CP or AP?</summary>

@@ -39,6 +39,19 @@
 <p>Defaults: PostgreSQL uses <i>read committed</i>, MySQL InnoDB <i>repeatable read</i>. <b>So lost updates are possible by default.</b></p>
 <p><b>MVCC</b> (multi-version concurrency control): the database keeps several versions of a row. Readers see a snapshot, so <i>readers do not block writers</i>. Cost: old versions must be cleaned up (vacuum), and one forgotten long transaction stops that cleanup.</p>
 
+<h3 class="toc-item" id="snapshot-isolation-and-write-skew">Snapshot isolation and write skew</h3>
+<p>Working on such a frozen snapshot is called <b>snapshot isolation</b>. PostgreSQL calls it <i>repeatable read</i>. It is good for long reports and backups, but it has one gap:</p>
+<div class="anim" id="anim-write-skew" data-anim="write-skew"></div>
+<p>The same bug appears as two bookings for one meeting room, two users with the same name, or two payments that are each covered but not together.</p>
+<h3 class="toc-item" id="how-databases-make-it-serializable">How databases make it serializable</h3>
+<div class="table-wrap"><table>
+<tr><th>Method</th><th>Idea</th><th>Price</th><th>Example</th></tr>
+<tr><td><b>Really one by one</b></td><td>One thread, short transactions in memory</td><td>Limited to one CPU core per shard</td><td>VoltDB, Redis scripts</td></tr>
+<tr><td><b>Two-phase locking</b> (2PL)</td><td>Readers and writers block each other until the end</td><td>Waiting and deadlocks</td><td>MySQL serializable</td></tr>
+<tr><td><b>Serializable snapshot isolation</b> (SSI)</td><td>Let all run, abort if something read has changed</td><td>Retries, many when there is much conflict</td><td>PostgreSQL serializable</td></tr>
+</table></div>
+<p><b>Do not mix up:</b> two-phase <i>locking</i> isolates transactions in one database. Two-phase <i>commit</i> makes several databases commit together.</p>
+
 <h2 id="four-ways-to-protect-a-row">Four ways to protect a row</h2>
 <h3 class="toc-item" id="1-atomic-statement">1. Atomic statement</h3>
 <pre><code>

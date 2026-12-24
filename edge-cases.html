@@ -64,6 +64,7 @@
 <h2 id="database">Database</h2>
 <div class="table-wrap"><table>
 <tr><th>What if…</th><th>Answer</th></tr>
+<tr><td>two transactions each check a rule and together break it?</td><td><a href="transactions.html#anim-write-skew">Write skew</a>: serializable plus retry, or lock one common row.</td></tr>
 <tr><td>the primary dies?</td><td>Automatic failover in 10 to 60 s. Meanwhile, reads from replicas, writes fail or queue. With async replication the last writes may be lost.</td></tr>
 <tr><td>the old primary comes back?</td><td>Fencing by term. It must rejoin as a follower.</td></tr>
 <tr><td>the replica is behind?</td><td>Read your own writes from the leader. Take very slow replicas out.</td></tr>
@@ -82,6 +83,7 @@
 <tr><td>a worker dies in the middle?</td><td>Message becomes visible again, another worker repeats it. So: idempotent.</td></tr>
 <tr><td>the same message comes twice?</td><td>Event ID stored in the same transaction as the effect.</td></tr>
 <tr><td>messages come out of order?</td><td>Partition by key, version numbers, ignore older ones.</td></tr>
+<tr><td>an old consumer reads a message in the new format?</td><td>Only add optional fields, never reuse a field number. See <a href="apis.html#changing-message-formats">changing message formats</a>.</td></tr>
 <tr><td>a message always fails?</td><td>Dead-letter queue after N tries, with an alert.</td></tr>
 <tr><td>the queue keeps growing?</td><td>Alert on the <b>age</b> of the oldest message. Scale workers, drop what has expired, slow the producers.</td></tr>
 <tr><td>the queue itself is down?</td><td>Outbox: events wait in the database.</td></tr>

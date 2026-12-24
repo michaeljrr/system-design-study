@@ -169,4 +169,47 @@ def('watermark', { title: 'Stream windows, late events and the watermark', key: 
     late++; seen.push([2, 'late']); f(0, 'An event from minute 2 arrives now. Its window is closed: <b>too late</b>. Drop it, send a correction, or store it for a nightly batch job that recomputes exact numbers.', ...v());
     f(0, 'The trade-off: a longer wait gives more complete results that arrive later. Billing waits (or corrects), a live dashboard does not.', ...v());
     return `${w[0]},${w[1]},${late} late`; } });
+
+flow('secondary-index', 'Search by colour when data is sharded by car ID', `
+  c 0 1 client Client
+  a 2 0 db Shard A/ID 1–99
+  b 2 1 db Shard B/ID 100–199
+  d 2 2 db Shard C/ID 200–299
+  g 1 3 db Global index/by colour`,
+  'c>a c>b c>d c>g g>d', 'Cars are sharded by ID. Now someone searches for <b>red</b> cars, and the shard key does not help.', [
+  ['c>a c>b c>d', '<b>Local index:</b> every shard has an index of its own cars only. So the search must ask <b>all</b> shards.', { a: 'none', b: 'none', d: '207, 251' }],
+  ['?a c>d', 'The slowest shard decides how long it takes. With 100 shards, one of them is nearly always slow.', { a: 'slow today' }],
+  ['+b', 'Its strength is writing: a car and its index entry are on the <b>same shard</b>, so one local transaction is enough.', { b: '1 transaction' }],
+  ['c>g', '<b>Global index:</b> a second table, sharded by <b>colour</b>. One request finds all red IDs.', { g: 'red → 207, 251' }],
+  ['+g>d', 'Then fetch only those cars, from the only shard that has them.', { d: '207, 251' }],
+  ['?d>g', 'The price: car 240 is painted red. Now <b>two shards</b> change. Usually the index is updated a moment later, so a search may miss the car briefly.', { d: '240 → red', g: 'updated later' }],
+  ['!g', '<b>Edge case:</b> half of all cars are white. That index entry is a hot spot. Split it (white#1, white#2, …), or keep a local index for such values.', { g: 'white: hot' }]]);
+
+def('join-strategies', { title: 'Joining two big tables on many machines', key: { a: 'must travel', g: 'already in place', s: 'copy of the small table' }, want: 'broadcast 3 moved, shuffle 5 moved, 5 rows each',
+  run(f) {
+    const users = [[[2, 'Bo']], [[1, 'Ana'], [3, 'Cy']]], orders = [[[1, '$5'], [2, '$9'], [1, '$3']], [[3, '$7'], [2, '$4']]], home = id => id % 2 ? 0 : 1;
+    const s = r => r.map(([k, x]) => `${k} ${x}`), P = [0, 1];
+    const v = (o, u, oc = () => 0, uc = () => 0) => P.flatMap(m => [L(`machine ${m + 1}: orders`, s(o[m]), { c: i => oc(m, i) }), L(`machine ${m + 1}: users`, s(u[m]), { c: i => uc(m, i) })]);
+    const join = (o, u) => P.map(m => o[m].flatMap(([k, x]) => u[m].filter(q => q[0] === k).map(q => `${q[1]} ${x}`)));
+    f(0, 'Orders and users are spread over two machines. We want the <b>name</b> for each order. But the matching user is often on the other machine.', ...v(orders, users));
+    const all = users.flat().sort((a, b) => a[0] - b[0]), b = P.map(() => all), mb = P.reduce((n, m) => n + all.length - users[m].length, 0);
+    f(0, `<b>Broadcast join:</b> the users table is small, so copy <b>all of it to every machine</b>. ${mb} rows travel, and the big orders table stays where it is.`, ...v(orders, b, () => 'g', (m, i) => users[m].some(q => q[0] === b[m][i][0]) ? 'g' : 's'));
+    const j1 = join(orders, b); f(0, 'Each machine now joins on its own, using a hash map in memory. <b>Best whenever one table fits into memory.</b>', ...P.map(m => L(`machine ${m + 1}: result`, j1[m], { c: () => 'g' })));
+    const mv = (t, m, i) => home(t[m][i][0]) === m ? 'g' : 'a'; let ms = 0; [orders, users].forEach(t => P.forEach(m => t[m].forEach((_, i) => { if (mv(t, m, i) === 'a') ms++; })));
+    f(0, `<b>Shuffle join:</b> if both tables are huge, no copy fits. Send every row to the machine that owns its user ID: odd → 1, even → 2. ${ms} rows travel, from <b>both</b> tables.`, ...v(orders, users, (m, i) => mv(orders, m, i), (m, i) => mv(users, m, i)));
+    const sh = t => P.map(p => t.flat().filter(r => home(r[0]) === p)), so = sh(orders), su = sh(users); f(0, 'Now everything about one user is on one machine.', ...v(so, su, () => 'g', () => 'g'));
+    const j2 = join(so, su); f(0, 'Same result. The network was the expensive part, so filter and drop columns <b>before</b> the join.', ...P.map(m => L(`machine ${m + 1}: result`, j2[m], { c: () => 'g' })));
+    f(0, '<b>Edge case: skew.</b> If one customer has half of all orders, one machine gets half of the work. Broadcast that user, or split the key into 1#a, 1#b, …', ...v(so, su, (m, i) => so[m][i][0] === 1 ? 'a' : 0));
+    if (j1.flat().sort().join() !== j2.flat().sort().join()) throw Error('joins differ');
+    return `broadcast ${mb} moved, shuffle ${ms} moved, ${j2.flat().length} rows each`; } });
+
+seq('timeout-unknown', 'No answer: four different truths', ['You', 'Network', 'Server'], 'You send "charge $10" and wait. In a distributed system, a part can fail while the rest keeps running.', [
+  ['0>1', '1: lost', 'Case 1: the request never arrives. <b>Not charged.</b>', 'b'],
+  ['0>2', '2: arrives', 'Case 2: it arrives, but the server is dead. <b>Not charged.</b>'],
+  ['2', 'crashed', 'Nobody tells you. A dead server cannot send an error.', 'b'],
+  ['0>2', '3: arrives', 'Case 3: the server is only <b>slow</b>: overloaded, or in a long pause.'],
+  ['2', 'charges later', 'It will charge the card after you have given up. <b>Charged, later.</b>', 'w'],
+  ['0>2', '4: arrives', 'Case 4: everything works. <b>Charged.</b>', 'g'],
+  ['2>1', 'reply lost', 'But the reply is lost on the way back.', 'b'],
+  ['0', 'timeout', 'All four look <b>exactly the same</b> to you: a timeout. So never conclude "it failed". Retry with an idempotency key, or ask for the status.', 'w']]);
 })();

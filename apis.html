@@ -30,6 +30,18 @@
 <li>Version it: <code>/v1/…</code>. Adding a field is safe. Removing or renaming one is not.</li>
 </ul>
 
+<h2 id="changing-message-formats">Changing message formats</h2>
+<div class="anim" id="anim-schema-evolution" data-anim="schema-evolution"></div>
+<div class="table-wrap"><table>
+<tr><th></th><th>JSON</th><th>Protobuf</th><th>Avro</th></tr>
+<tr><td>On the wire</td><td>Names and values as text</td><td>Field numbers and binary values</td><td>Only values, in the order of the schema</td></tr>
+<tr><td>Reader needs</td><td>Nothing</td><td>The list of field numbers</td><td>The exact schema it was <b>written</b> with</td></tr>
+<tr><td>Add a field</td><td>Ignore what you do not know</td><td>New number, optional</td><td>Must have a default</td></tr>
+<tr><td>Typical use</td><td>Public APIs</td><td>Calls between services</td><td>Kafka events and data-lake files, with a schema registry</td></tr>
+</table></div>
+<p><b>Forward compatible:</b> old code can read new data. <b>Backward compatible:</b> new code can read old data. You need <b>both</b>, because servers are updated one after another and queues and files still hold old messages.</p>
+<p><b>Edge case:</b> old code reads a new record, changes one field and saves it. If it drops the fields it does not know, the new data is <b>lost</b>. Keep unknown fields, or update only the changed column.</p>
+
 <h2 id="pagination">Pagination</h2>
 <div class="anim" id="anim-pagination" data-anim="pagination"></div>
 <p>Use the cursor by default. Make it opaque (base64) so you can change it later, and always add a unique tie-breaker such as <code>id</code>, because several rows can share a time stamp. Offset is acceptable for small admin tables with page numbers.</p>

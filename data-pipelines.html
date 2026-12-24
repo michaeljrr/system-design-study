@@ -28,6 +28,15 @@
 <h2 id="mapreduce-in-one-minute">MapReduce in one minute</h2>
 <p>Count words in 10 TB: (1) <b>Map:</b> 1,000 machines each read their part and emit <code>(word, 1)</code>. (2) <b>Shuffle:</b> all pairs with the same word go to the same machine. (3) <b>Reduce:</b> add them up. Spark follows the same idea, but keeps data in memory. The <b>shuffle</b> is always the expensive part, and <b>skew</b> (one word is everywhere) makes one machine take forever. Remedies: pre-add on the map side, split the hot key.</p>
 
+<h2 id="joining-big-tables">Joining big tables</h2>
+<div class="anim" id="anim-join-strategies" data-anim="join-strategies"></div>
+<div class="table-wrap"><table>
+<tr><th>Join in a stream</th><th>Example</th><th>What must be kept</th></tr>
+<tr><td><b>Stream + table</b></td><td>Add the customer's name to each order event</td><td>A local copy of the table, kept fresh by CDC</td></tr>
+<tr><td><b>Stream + stream</b></td><td>Which search led to which click?</td><td>Both sides for a limited time, e.g. 1 hour</td></tr>
+</table></div>
+<p><b>Edge case:</b> the customer changed address yesterday, and you recompute last month. Joining with today's table gives wrong history. Keep versions with "valid from / valid to".</p>
+
 <h2 id="time-in-streams">Time in streams</h2>
 <div class="anim" id="anim-watermark" data-anim="watermark"></div>
 <div class="table-wrap"><table>
@@ -60,6 +69,7 @@
 <li><b>Column format</b> (Parquet): read only the columns you need.</li>
 <li><b>Partition by date</b>, so a query for one day touches one folder.</li>
 <li><b>Pre-aggregate</b> (rollups): per minute, hour, day.</li>
+<li><b>Materialized view:</b> the stored result of a query. Refresh it on a schedule, or update it with each change. Reads become cheap, and the result may be slightly old.</li>
 <li><b>Star schema:</b> one big table of facts (sales) with small tables around it (product, shop, date).</li>
 </ul>
 

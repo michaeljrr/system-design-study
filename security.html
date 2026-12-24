@@ -63,6 +63,15 @@
 <li>An audit log that cannot be changed: who accessed what, when.</li>
 </ul>
 
+<h3 class="toc-item" id="using-data-responsibly">Using data responsibly</h3>
+<ul>
+<li><b>Purpose:</b> use data only for what people agreed to. A phone number given for login is not for advertising.</li>
+<li><b>Expiry:</b> decide on day one how long each kind of data is kept, and delete it automatically.</li>
+<li><b>Derived data counts too:</b> after a deletion, also clean search indexes, caches, analytics tables and training sets.</li>
+<li><b>Automatic decisions</b> (credit, jobs, blocked accounts): record why, let people appeal to a human, and compare the error rate between groups. A model trained on unfair history repeats it.</li>
+<li><b>Feedback loops:</b> a system that recommends what is clicked changes what is clicked. Keep a small random share to measure honestly.</li>
+</ul>
+
 <h2 id="interview-questions">Interview questions</h2>
 <details class="sol"><summary>A user reports a stolen phone. How do you log them out everywhere?</summary>
 <p>Revoke all refresh tokens at once. Access tokens still live for up to 15 minutes. For sensitive actions, check a "tokens valid after" time stamp per user, cached in Redis. Then even these fail immediately.</p>

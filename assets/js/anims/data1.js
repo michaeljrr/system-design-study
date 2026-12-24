@@ -142,4 +142,20 @@ flow('stampede', 'Cache stampede: one key expires, the database dies', `
   ['a>c', '<b>Fix 1: lock (single-flight).</b> The first request takes a short lock with <code>SET key NX EX 5</code>.', { c: '1 lock holder' }],
   ['+a>d', 'Only the lock holder queries the database. The others wait briefly or get the <b>old value</b>.', { d: '1 query' }],
   ['+a>c', '<b>Fix 2: refresh early.</b> Renew hot keys in the background before they expire. <b>Fix 3: add random jitter</b> to TTLs so many keys do not expire together.', { c: 'ttl ± 10%' }]]);
+
+def('write-skew', { title: 'Write skew: a snapshot is not enough', key: { a: 'acting now', b: 'rule broken', g: 'correct', w: 'conflict found' }, want: '0 on call, then 1',
+  run(f) {
+    let db, T; const reset = () => { db = { Ana: 'on call', Ben: 'on call' }; T = {}; }; reset();
+    const on = d => Object.values(d).filter(x => x === 'on call').length;
+    const v = (c = {}, t = {}) => [M('database', db, { c }), M('what each transaction does', [['Ana’s', T.Ana ? T.Ana.s : '–'], ['Ben’s', T.Ben ? T.Ben.s : '–']], { c: t })];
+    const begin = k => { T[k] = { snap: { ...db }, s: `sees ${on(db)} on call` }; }, leave = k => { if (on(T[k].snap) >= 2) { db[k] = 'off'; T[k].wrote = k; T[k].s = 'signed off'; } };
+    f(0, 'Hospital rule: <b>at least one</b> doctor must be on call. Ana and Ben both feel ill and click "sign off" at the same moment.', ...v());
+    begin('Ana'); begin('Ben'); f(0, 'With <b>snapshot isolation</b>, each transaction sees the database frozen at its start. Both count 2 doctors, so both may leave.', ...v({}, { 'Ana’s': 'a', 'Ben’s': 'a' }));
+    leave('Ana'); f(0, 'Ana’s transaction changes <b>her own row</b> and commits.', ...v({ Ana: 'a' }, { 'Ana’s': 'a' }));
+    leave('Ben'); const bad = on(db); f(0, `Ben’s changes <b>his own row</b>. Different rows, so the database sees no conflict. Result: ${bad} doctors on call.`, ...v({ Ana: 'b', Ben: 'b' }, { 'Ben’s': 'a' }));
+    reset(); begin('Ana'); begin('Ben'); f(0, 'Again, now with <b>serializable</b>. The database also remembers <b>what each transaction has read</b>: both read both rows.', ...v({}, { 'Ana’s': 'a', 'Ben’s': 'a' }));
+    leave('Ana'); f(0, 'Ana commits first. That is fine.', ...v({ Ana: 'a' }, { 'Ana’s': 'g' }));
+    const stale = Object.keys(T.Ben.snap).filter(k => T.Ben.snap[k] !== db[k]); T.Ben.s = 'aborted'; f(0, `Ben wants to commit, but the row of <b>${stale}</b>, which he read, has changed since. His decision was based on old facts: <b>abort</b>.`, ...v({ Ana: 'w' }, { 'Ben’s': 'w' }));
+    begin('Ben'); leave('Ben'); f(0, `The app retries. Now Ben sees ${on(T.Ben.snap)} on call, and the rule stops him. <b>Your code must retry</b> aborted transactions; the database does not do it for you.`, ...v({ Ben: 'g' }, { 'Ben’s': 'g' }));
+    return `${bad} on call, then ${on(db)}`; } });
 })();

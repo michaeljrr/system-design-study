@@ -122,4 +122,21 @@ collab-editor|OT or CRDT?|OT shifts positions with a central order. CRDT gives c
 ad-clicks|Fast and exact?|Stream for the dashboard, nightly recount from raw data for bills.
 job-scheduler|Several schedulers, no double pick|FOR UPDATE SKIP LOCKED + unique (job, scheduled time).
 metrics|What kills a metrics system?|High cardinality: labels such as user_id.
-metrics|Can you average p99 values?|No. Add up histogram buckets and compute it from them.`.split('\n').map(l => l.split('|'));
+metrics|Can you average p99 values?|No. Add up histogram buckets and compute it from them.
+apis|Forward or backward compatible?|Forward: old code reads new data. Backward: new code reads old data. A rolling deployment needs both.
+apis|Rules for changing a Protobuf message|Only add optional fields, never reuse a field number, never change a type.
+transactions|What does snapshot isolation not prevent?|Write skew: two transactions read the same and write different rows.
+transactions|Three ways to make a database serializable|Run one by one, two-phase locking, or serializable snapshot isolation (abort and retry).
+transactions|2PL or 2PC?|2PL: locks inside one database. 2PC: several databases commit together.
+sharding|Local or global secondary index?|Local: easy writes, reads ask all shards. Global: one shard to read, two to write.
+consistency|What does a timeout tell you?|Nothing certain: lost request, dead server, slow server or lost reply all look the same.
+consistency|How many nodes survive f failures?|2f + 1 if nodes only crash. 3f + 1 if they may lie (Byzantine).
+data-pipelines|Broadcast or shuffle join?|Broadcast if one table fits into memory. Shuffle by key if both are huge.
+data-pipelines|What is a materialized view?|The stored result of a query. Cheap to read, slightly old.
+architecture|Why separate storage and compute?|Add or stop query machines without moving data. Cost: a network hop on cache misses.
+security|A user is deleted. What else must go?|Search index, caches, analytics tables, training data, and backups (crypto-shredding).
+more-designs|Yelp or Uber: what is the difference?|Places stand still, so a cached geo index with replicas is enough. Drivers move, so keep positions in memory.
+more-designs|Nearby friends in one sentence|One pub-sub channel per person; the friend's server checks the distance before sending.
+more-designs|Google Maps: which three systems?|Drawing (tiles + CDN), routing (graph in tiles), traffic (stream of positions).
+more-designs|Why shard email by user?|Nearly every query concerns one mailbox, so it stays on one shard.
+more-designs|Wallet: why events instead of a balance?|The balance can be recomputed and proved for any day, and a crash loses nothing.`.split('\n').map(l => l.split('|'));

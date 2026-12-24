@@ -55,6 +55,17 @@
 <tr><td>Auto-increment IDs</td><td>See below</td></tr>
 </table></div>
 
+<h2 id="secondary-indexes-local-or-global">Secondary indexes: local or global</h2>
+<div class="anim" id="anim-secondary-index" data-anim="secondary-index"></div>
+<div class="table-wrap"><table>
+<tr><th></th><th>Local index</th><th>Global index</th></tr>
+<tr><td>Sharded by</td><td>The same key as the data</td><td>The searched value</td></tr>
+<tr><td>Read by that value</td><td>Ask all shards</td><td>One shard</td></tr>
+<tr><td>Write</td><td>One shard</td><td>Two shards, usually updated a little later</td></tr>
+<tr><td>Choose when</td><td>Queries also contain the shard key, or writes dominate</td><td>Frequent searches by that value alone</td></tr>
+</table></div>
+<p>DynamoDB offers both and names them LSI (local) and GSI (global).</p>
+
 <h2 id="unique-ids">Unique IDs</h2>
 <div class="anim" id="anim-snowflake" data-anim="snowflake"></div>
 <div class="table-wrap"><table>

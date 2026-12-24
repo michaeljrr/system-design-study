@@ -3,15 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>15 more designs, condensed · System Design</title>
+<title>20 more designs, condensed · System Design</title>
 <link rel="stylesheet" href="assets/css/style.css">
 <script>try{var t=JSON.parse(localStorage.getItem("sd.theme"));if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
 </head>
 <body data-page="more-designs">
 <main><div class="page-grid"><nav class="toc"></nav><article class="content">
 
-<h1>15 more designs, condensed</h1>
-<p class="lead">Fifteen further popular questions, each with its <b>core idea</b>, the main parts, and the edge cases that decide the round. First try for five minutes yourself, then open the answer.</p>
+<h1>20 more designs, condensed</h1>
+<p class="lead">Twenty further popular questions, each with its <b>core idea</b>, the main parts, and the edge cases that decide the round. First try for five minutes yourself, then open the answer.</p>
 <div class="meta-row" data-progress></div>
 <div class="callout tip"><span class="label">How to use this page</span>For each, name the <a href="patterns.html">patterns</a> it contains. If you can do that, you can build the rest from the building blocks.</div>
 
@@ -99,17 +99,47 @@
 <p><b>Edge cases:</b> very common words (posting lists with millions): skip lists, cut early · new posts searchable within seconds · deleted and private ones filtered at the end · hot queries in the cache · index broken: rebuild next to it, then switch.</p>
 </details>
 
+<h2 id="maps-mail-and-money">Maps, mail and money</h2>
+<details class="sol"><summary>16. Nearby places (Yelp)</summary>
+<div class="anim" id="anim-proximity-design" data-anim="proximity-design"></div>
+<p><b>Core:</b> places hardly move and reads dominate, so a <b>precomputed geo index plus replicas</b> is enough. This is easier than <a href="ride-hailing.html">Uber</a>, where the points move.</p>
+<p><b>Parts:</b> index table with one row per <code>(geohash, place_id)</code>, so adding or removing a place touches one row · cache per cell · details of a place cached separately · pick the geohash length by radius: 0.5 km → 6 characters, 1 to 2 km → 5, 5 to 15 km → 4, always with the 8 neighbours.</p>
+<p><b>Edge cases:</b> cell border: neighbours · nothing found: shorter prefix · city centre with thousands of hits: limit and rank · "open now" depends on the time zone of the <i>place</i> · 200 million places are only a few GB of index: <b>it fits on one machine</b>, so add replicas, not shards.</p>
+</details>
+<details class="sol"><summary>17. Nearby friends</summary>
+<div class="anim" id="anim-friends-design" data-anim="friends-design"></div>
+<p><b>Core:</b> the points move and only <b>friends</b> may see them. So it is a messaging problem, not a search problem: one channel per person.</p>
+<p><b>Parts:</b> 10 million people online, one update per 30 s ≈ 333,000 updates/s. With 40 friends online each, that is <b>13 million</b> deliveries/s. Hence: sort out by distance on the server, before sending · positions in Redis with expiry · history in a write-optimised store.</p>
+<p><b>Edge cases:</b> phone goes silent: expiry · sharing switched off: stop at once and delete the position · new friend: subscribe while running · deploying connection servers: drain slowly, clients reconnect with random delay · standing still: send less often to save battery.</p>
+</details>
+<details class="sol"><summary>18. Google Maps</summary>
+<div class="anim" id="anim-maps-design" data-anim="maps-design"></div>
+<p><b>Core:</b> three systems: <b>drawing</b> (tiles from a CDN), <b>routing</b> (graph search on road tiles) and <b>traffic</b> (stream of positions).</p>
+<p><b>Parts:</b> tiles: each zoom level has 4 times as many as the one before; vector tiles are smaller than images and turn smoothly · routing: A* or Dijkstra near the ends, precomputed shortcuts between · travel times from live speeds and history by weekday and hour.</p>
+<p><b>Edge cases:</b> no GPS in a tunnel: estimate from speed · point lies between two parallel roads: match the whole track, not one point · new route saves 20 seconds: do not annoy the driver · everyone gets the same detour: spread them · few phones on a road: use history · offline: download area tiles and graph.</p>
+</details>
+<details class="sol"><summary>19. Email service (Gmail)</summary>
+<div class="anim" id="anim-email-design" data-anim="email-design"></div>
+<p><b>Core:</b> data belongs to exactly one user. <b>Shard by user</b> and nearly every query stays on one shard.</p>
+<p><b>Parts:</b> folders and mails in a wide-column store, sorted by time · body and attachments in the object store · search index per user: written for each mail, read rarely, so an LSM-based index fits · old clients use IMAP, new ones HTTP + WebSocket.</p>
+<p><b>Edge cases:</b> same mail arrives twice: check the Message-ID · one attachment to 5,000 employees: store it once, count references · our mails land in spam: separate IPs for advertising, warm up new ones slowly, stop sending to dead addresses · one mailbox must not show different states on phone and laptop: one leader per mailbox, rather briefly unavailable than wrong.</p>
+</details>
+<details class="sol"><summary>20. Digital wallet (transfers between users)</summary>
+<div class="anim" id="anim-wallet-design" data-anim="wallet-design"></div>
+<p><b>Core:</b> correct before fast. A balance is the <b>sum of its events</b>, never just a number that gets overwritten.</p>
+<p><b>Parts:</b> three levels, say them in this order: (1) both accounts in one database: a transaction · (2) accounts on different shards: <a href="transactions.html#saga">saga</a> with a "money in transit" account · (3) very high load or strict audits: command log + state machine + events, as in the animation.</p>
+<p><b>Edge cases:</b> crash between minus and plus: the log shows what is open, finish or undo it · same request twice: transfer ID · a shop that receives 10,000 payments/s: split its account into 100 parts and add them up · balance below zero: check inside the state machine, never before it · a bug in the rules: correct with a <b>new</b> event, never edit old ones.</p>
+<p>For cards and banks outside your system, see <a href="payments.html">payments</a>.</p>
+</details>
+
 <h2 id="quick-table-the-one-sentence">Quick table: the one sentence</h2>
 <div class="table-wrap"><table>
 <tr><th>Question</th><th>Say this early</th></tr>
 <tr><td>Pastebin</td><td>"URL shortener, but the text goes to the object store."</td></tr>
-<tr><td>Yelp</td><td>"Reads dominate and places hardly move: geo index plus cache."</td></tr>
 <tr><td>Spotify</td><td>"Like video, but small files and heavy caching on the device."</td></tr>
 <tr><td>Zoom</td><td>"UDP/WebRTC with a server that forwards streams (SFU), not mixes them."</td></tr>
-<tr><td>Gmail</td><td>"Partition by user, search index per user, spam filter in the receiving path."</td></tr>
 <tr><td>Calendar</td><td>"Store the rule of a repeating event, not a thousand single ones. Time zones!"</td></tr>
 <tr><td>Feature flags</td><td>"Clients keep all rules in memory; an outage must change nothing."</td></tr>
-<tr><td>Google Maps</td><td>"Prepared map tiles by CDN, routes through precomputed shortcuts."</td></tr>
 <tr><td>Typeahead</td><td>"Everything is precomputed. The request is only a lookup."</td></tr>
 <tr><td>Reddit</td><td>"Rank by a score that falls with time; precompute hot lists per subreddit."</td></tr>
 <tr><td>Splitwise</td><td>"A ledger per group, balances computed from it, integers in cents."</td></tr>
@@ -118,5 +148,8 @@
 
 </article></div></main>
 <script src="assets/js/core.js"></script>
+<script src="assets/js/anim.js"></script>
+<script src="assets/js/anims/cases3.js"></script>
+<script>NCA.mount()</script>
 </body>
 </html>

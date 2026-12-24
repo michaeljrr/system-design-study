@@ -42,7 +42,7 @@
     { id: 'ad-clicks', file: 'ad-clicks.html', title: 'Ad click aggregator & top-K', short: 'Ad clicks', group: 'cases' },
     { id: 'job-scheduler', file: 'job-scheduler.html', title: 'Distributed job scheduler', short: 'Job scheduler', group: 'cases' },
     { id: 'metrics', file: 'metrics.html', title: 'Metrics & monitoring system', short: 'Metrics', group: 'cases' },
-    { id: 'more-designs', file: 'more-designs.html', title: '15 more designs, condensed', short: 'More designs', group: 'cases' },
+    { id: 'more-designs', file: 'more-designs.html', title: '20 more designs, condensed', short: 'More designs', group: 'cases' },
     { id: 'mock', file: 'mock.html', title: 'Mock interview', short: 'Mock interview', group: 'practice' },
     { id: 'quiz', file: 'quiz.html', title: 'Question bank', short: 'Quiz', group: 'practice' },
     { id: 'flashcards', file: 'flashcards.html', title: 'Flashcards', short: 'Flashcards', group: 'practice' },
