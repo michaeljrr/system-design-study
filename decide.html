@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What to use when · System Design</title>
+<link rel="stylesheet" href="assets/css/style.css">
+<script>try{var t=JSON.parse(localStorage.getItem("sd.theme"));if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+</head>
+<body data-page="decide">
+<main><div class="page-grid"><nav class="toc"></nav><article class="content">
+
+<h1>What to use when</h1>
+<p class="lead">Interview questions hide the same signals again and again. This page maps <b>what you hear → what you use → what can go wrong with it</b>. If you learn only one page by heart, take this one.</p>
+<div class="meta-row" data-progress></div>
+
+<h2 id="signal-tool">Signal → tool</h2>
+<div class="table-wrap"><table>
+<tr><th>You hear or notice</th><th>Reach for</th><th>Watch out for</th></tr>
+<tr><td>"Read-heavy", same items viewed often</td><td><a href="caching.html">Cache</a>, then read replicas</td><td>Stale data, stampede, hot key</td></tr>
+<tr><td>Images, video, static files, global users</td><td><a href="networking.html">CDN</a> + object store</td><td>Updating files: version the name</td></tr>
+<tr><td>Large uploads</td><td><a href="architecture.html">Presigned URL</a>, multipart</td><td>Abandoned parts, virus scan</td></tr>
+<tr><td>"Spiky", "sale", "goes viral"</td><td><a href="messaging.html">Queue</a>, waiting room</td><td>Queue grows without end: backpressure</td></tr>
+<tr><td>Slow work: email, PDF, transcoding</td><td>Queue + workers, status endpoint</td><td>Runs twice: idempotent jobs</td></tr>
+<tr><td>Several services react to one event</td><td>Pub/sub or log (Kafka)</td><td>Order, duplicates, schema changes</td></tr>
+<tr><td>"Never sell twice", limited stock</td><td><a href="transactions.html">Transaction</a> with a condition</td><td>Hot row, deadlock, abandoned holds</td></tr>
+<tr><td>Money</td><td>Relational DB + ledger + <a href="payments.html">idempotency</a></td><td>Unknown result after a timeout</td></tr>
+<tr><td>"Two people edit at once"</td><td>Optimistic lock; OT/CRDT for live text</td><td>Lost update</td></tr>
+<tr><td>Writes beyond one machine</td><td><a href="sharding.html">Shard</a>, LSM store</td><td>Hot partition, queries across shards</td></tr>
+<tr><td>"Nearby", maps</td><td><a href="structures.html">Geohash / quadtree / H3</a></td><td>Cell borders: check the neighbours</td></tr>
+<tr><td>Text search, typos</td><td><a href="structures.html">Inverted index</a> (Elasticsearch)</td><td>Lags behind the DB, not the source of truth</td></tr>
+<tr><td>"As you type"</td><td>Prefix → top-K table</td><td>Freshness, bad words</td></tr>
+<tr><td>"Top 10", trending</td><td>Sorted set; Count-Min + heap at scale</td><td>Ties, time windows</td></tr>
+<tr><td>"How many unique visitors"</td><td>HyperLogLog</td><td>~1% error: say so</td></tr>
+<tr><td>"Have I seen this?"</td><td>Bloom filter</td><td>False positives</td></tr>
+<tr><td>Live updates to a client</td><td><a href="apis.html">SSE or WebSocket</a></td><td>Reconnects, finding the server</td></tr>
+<tr><td>"Limit to N per minute"</td><td><a href="rate-limiter.html">Token bucket</a> in Redis</td><td>Fail open or closed</td></tr>
+<tr><td>"At 9:00", "every hour"</td><td><a href="job-scheduler.html">Job scheduler</a></td><td>Everyone at midnight, double runs</td></tr>
+<tr><td>Only one server may do it</td><td><a href="consistency.html">Leader election / lease</a></td><td>Paused leader: fencing token</td></tr>
+<tr><td>Charts, analytics</td><td>OLAP column store, pre-aggregates</td><td>Never on the production DB</td></tr>
+<tr><td>"Survive a datacentre loss"</td><td><a href="reliability.html">Multi-zone, multi-region</a></td><td>Write latency, conflicts</td></tr>
+<tr><td>One bad customer slows all</td><td>Rate limits, fair queues, cells</td><td>Noisy neighbour</td></tr>
+</table></div>
+
+<h2 id="which-database">Which database?</h2>
+<ul class="dtree">
+<li><b>Do you need transactions, joins, or don't know yet?</b> → Relational (PostgreSQL, MySQL). <i>This is the default. Leave it only for a reason.</i>
+<ul>
+<li>Too big or too many writes for one node, still need SQL and transactions → sharded or distributed SQL (Vitess, CockroachDB, Spanner)</li>
+</ul></li>
+<li><b>Simple lookups by key, huge scale, predictable speed?</b> → Key-value (DynamoDB, Redis if it may live in memory)</li>
+<li><b>Very many writes, read by one key and in time order</b> (messages, events)? → Wide-column (Cassandra, ScyllaDB, Bigtable)</li>
+<li><b>Nested documents that are read whole, varying fields?</b> → Document (MongoDB)</li>
+<li><b>Text search or many combined filters?</b> → Search engine (Elasticsearch, OpenSearch), fed from the main DB</li>
+<li><b>Metrics with a time stamp?</b> → Time-series (Prometheus, InfluxDB, TimescaleDB)</li>
+<li><b>Sums over billions of rows?</b> → Column store (ClickHouse, BigQuery, Snowflake, Druid)</li>
+<li><b>Relations many hops deep?</b> → Graph (Neo4j). One hop, like "who follows me", is fine in any database.</li>
+<li><b>Files?</b> → Object store (S3), with only the metadata in a database</li>
+<li><b>"Find similar"?</b> → Vector index (pgvector, or a dedicated store)</li>
+</ul>
+
+<h2 id="strong-or-eventual-consistency">Strong or eventual consistency?</h2>
+<p>Ask: <i>"If a user sees a value that is 5 seconds old, does anyone lose money, a seat, or access they shouldn't have?"</i></p>
+<div class="table-wrap"><table>
+<tr><th>Needs strong consistency</th><th>Eventual is fine</th></tr>
+<tr><td>Balances, payments</td><td>Likes, view counts</td></tr>
+<tr><td>Stock at checkout, seat booking</td><td>Stock on the product page</td></tr>
+<tr><td>Unique user names</td><td>Profile pictures</td></tr>
+<tr><td>Permission changes, revoked access</td><td>Feeds, recommendations</td></tr>
+<tr><td>Locks, leader election</td><td>Presence ("online"), typing</td></tr>
+</table></div>
+
+<h2 id="sync-or-async">Sync or async?</h2>
+<ul class="dtree">
+<li><b>Does the user need the result to continue?</b>
+<ul>
+<li>Yes, and it takes under about a second → synchronous call with a timeout</li>
+<li>Yes, but it is slow → answer <code>202 Accepted</code> with a job ID, then poll or push</li>
+<li>No → queue it</li>
+</ul></li>
+</ul>
+
+<h2 id="push-or-pull">Push or pull?</h2>
+<div class="table-wrap"><table>
+<tr><th></th><th>Push (do the work on write)</th><th>Pull (do it on read)</th></tr>
+<tr><td>Read speed</td><td>Very fast</td><td>Slower</td></tr>
+<tr><td>Write cost</td><td>High: one write per reader</td><td>Low</td></tr>
+<tr><td>Good when</td><td>Many reads, few followers each</td><td>Few reads, or huge numbers of followers</td></tr>
+<tr><td>Used in</td><td>Feeds for normal users</td><td>Feeds of celebrities, inactive users</td></tr>
+</table></div>
+<p>Most real systems are <b>hybrid</b>. The same thinking applies to metrics (push vs scrape), notifications and caches (refresh ahead vs on miss).</p>
+
+<h2 id="queue-or-log">Queue or log?</h2>
+<div class="table-wrap"><table>
+<tr><th></th><th>Queue (SQS, RabbitMQ)</th><th>Log (Kafka, Kinesis)</th></tr>
+<tr><td>After reading</td><td>The message is deleted</td><td>It stays, readers keep a position</td></tr>
+<tr><td>Readers</td><td>Each message goes to one worker</td><td>Many independent groups read everything</td></tr>
+<tr><td>Order</td><td>Usually none (or FIFO per group)</td><td>Guaranteed per partition</td></tr>
+<tr><td>Replay</td><td>No</td><td>Yes</td></tr>
+<tr><td>Choose for</td><td>Jobs to do</td><td>Events that happened, streams, several consumers</td></tr>
+</table></div>
+
+<h2 id="which-lock">Which lock?</h2>
+<div class="table-wrap"><table>
+<tr><th>Situation</th><th>Use</th></tr>
+<tr><td>Change one row based on its value</td><td>Conditional <code>UPDATE … WHERE</code></td></tr>
+<tr><td>Conflicts are rare</td><td>Optimistic: version column</td></tr>
+<tr><td>Conflicts are common, short work</td><td>Pessimistic: <code>SELECT … FOR UPDATE</code></td></tr>
+<tr><td>User needs minutes (checkout)</td><td>A hold with an expiry time in the row</td></tr>
+<tr><td>Across services, only to save work</td><td>Redis lock with TTL</td></tr>
+<tr><td>Across services, must be correct</td><td>Lease from etcd/ZooKeeper <b>plus fencing token</b></td></tr>
+<tr><td>Extremely hot item</td><td>One queue per item: no lock at all</td></tr>
+</table></div>
+
+<h2 id="protocol">Protocol?</h2>
+<div class="table-wrap"><table>
+<tr><th>Need</th><th>Use</th></tr>
+<tr><td>Public API</td><td>REST + JSON</td></tr>
+<tr><td>Service to service, fast, typed</td><td>gRPC</td></tr>
+<tr><td>Many clients that need different fields</td><td>GraphQL</td></tr>
+<tr><td>Server → client stream</td><td>SSE</td></tr>
+<tr><td>Both directions, low latency</td><td>WebSocket</td></tr>
+<tr><td>Video calls, games</td><td>UDP / WebRTC</td></tr>
+<tr><td>Tell another company's server</td><td>Webhook (signed, retried)</td></tr>
+</table></div>
+
+<h2 id="when-not-to-use-something">When <i>not</i> to use something</h2>
+<ul>
+<li><b>No microservices</b> for a small team. Start with a clean monolith.</li>
+<li><b>No sharding</b> before indexes, a cache, replicas and a bigger machine.</li>
+<li><b>No Kafka</b> for 10 jobs a minute. A database table works.</li>
+<li><b>No cache</b> if the database is fast enough. It adds a consistency problem.</li>
+<li><b>No multi-region writes</b> unless you truly need them. Conflicts are hard.</li>
+<li><b>No exact answer</b> when an estimate is fine (unique visitors, trending).</li>
+</ul>
+
+</article></div></main>
+<script src="assets/js/core.js"></script>
+</body>
+</html>

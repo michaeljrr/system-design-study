@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cheat sheet &amp; glossary · System Design</title>
+<link rel="stylesheet" href="assets/css/style.css">
+<script>try{var t=JSON.parse(localStorage.getItem("sd.theme"));if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+</head>
+<body data-page="cheatsheet">
+<main><div class="page-grid"><nav class="toc"></nav><article class="content">
+
+<h1>Cheat sheet &amp; glossary</h1>
+<p class="lead">Everything on one page for the evening before. If a line does not ring a bell, follow the link.</p>
+
+<h2 id="the-order">The order</h2>
+<p><b>Requirements</b> (top 3 features, qualities) → <b>numbers</b> → <b>API + data</b> → <b>simple design</b> → <b>2–3 deep dives</b> → <b>weak points</b>. For each choice: <i>"X, because Y. The cost is Z."</i> (<a href="framework.html">Method</a>)</p>
+
+<h2 id="numbers">Numbers</h2>
+<div class="table-wrap"><table>
+<tr><th></th><th></th></tr>
+<tr><td>1 day</td><td>≈ 10⁵ s; 1M per day ≈ 12/s</td></tr>
+<tr><td>RAM / SSD / datacentre / ocean</td><td>100 ns / 100 µs / 0.5 ms / 150 ms+</td></tr>
+<tr><td>App server</td><td>1,000–10,000 requests/s</td></tr>
+<tr><td>SQL database</td><td>10k+ simple reads/s, 1k–10k writes/s</td></tr>
+<tr><td>Redis</td><td>~100k operations/s</td></tr>
+<tr><td>99.9% / 99.99%</td><td>8.8 h / 53 min per year</td></tr>
+<tr><td>Peak</td><td>2–5 × average</td></tr>
+<tr><td>62⁷</td><td>3.5 trillion</td></tr>
+</table></div>
+
+<h2 id="problem-solution">Problem → solution</h2>
+<div class="table-wrap"><table>
+<tr><th>Problem</th><th>Solution</th></tr>
+<tr><td>Too many reads</td><td>Index → cache → replicas → CDN</td></tr>
+<tr><td>Too many writes</td><td>Batch → queue → LSM → shard</td></tr>
+<tr><td>Peaks</td><td>Queue, waiting room, shed load</td></tr>
+<tr><td>Same request twice</td><td>Idempotency key</td></tr>
+<tr><td>Two at the same time</td><td>Conditional update, version, lock</td></tr>
+<tr><td>DB + event together</td><td>Outbox</td></tr>
+<tr><td>Several services</td><td>Saga</td></tr>
+<tr><td>Hot key</td><td>Local cache, split the key</td></tr>
+<tr><td>Key expires, all miss</td><td>Single-flight, jitter, serve stale</td></tr>
+<tr><td>Slow dependency</td><td>Timeout, breaker, bulkhead, fallback</td></tr>
+<tr><td>Paused leader</td><td>Lease + fencing token</td></tr>
+<tr><td>Unknown payment result</td><td>Ask again with the same key, reconcile</td></tr>
+<tr><td>Celebrity</td><td>Pull instead of push</td></tr>
+<tr><td>Nearby</td><td>Geohash + 8 neighbours</td></tr>
+<tr><td>Unique count / frequency / seen?</td><td>HyperLogLog / Count-Min / Bloom</td></tr>
+<tr><td>Order</td><td>Per key: partition + sequence number</td></tr>
+<tr><td>Missed push</td><td>Sync by cursor</td></tr>
+<tr><td>Live updates</td><td>SSE (one way), WebSocket (both)</td></tr>
+<tr><td>Large files</td><td>Presigned, multipart, object store, CDN</td></tr>
+<tr><td>Deploy goes wrong</td><td>Canary, rollback, expand and contract</td></tr>
+</table></div>
+
+<h2 id="formulas">Formulas</h2>
+<div class="formula">QPS = users × actions ÷ 86,400
+<p>In progress = rate × duration (Little)</p>
+<p>Quorum: W + R > N</p>
+<p>Consensus: 2f + 1 nodes survive f failures</p>
+<p>In series: a₁ × a₂ …    In parallel: 1 − (1 − a)ⁿ</p>
+<p>DB load without cache = 1 ÷ miss rate × normal</div></p>
+
+<h2 id="confusable-pairs">Confusable pairs</h2>
+<div class="table-wrap"><table>
+<tr><th></th><th></th></tr>
+<tr><td>Latency / throughput</td><td>Time of one / number per second</td></tr>
+<tr><td>Replication / sharding</td><td>Same data several times / different data</td></tr>
+<tr><td>Partition (data) / partition (network)</td><td>A shard / a broken link</td></tr>
+<tr><td>Serializable / linearizable</td><td>Transactions in some order / newest value in real time</td></tr>
+<tr><td>Authentication / authorisation</td><td>Who? / May they?</td></tr>
+<tr><td>RPO / RTO</td><td>How much data lost? / How long down?</td></tr>
+<tr><td>SLO / SLA</td><td>Own goal / contract</td></tr>
+<tr><td>Queue / log</td><td>Deleted after reading / stays</td></tr>
+<tr><td>Optimistic / pessimistic</td><td>Check when writing / lock beforehand</td></tr>
+<tr><td>Orchestration / choreography</td><td>One conductor / reacting to events</td></tr>
+<tr><td>Horizontal / vertical scaling</td><td>More machines / a bigger one</td></tr>
+<tr><td>Stampede / avalanche / penetration</td><td>One hot key / many keys / keys that do not exist</td></tr>
+<tr><td>Batch / stream</td><td>Finite, later / endless, now</td></tr>
+</table></div>
+
+<h2 id="glossary">Glossary</h2>
+<div class="lab" data-lab="gloss"></div>
+
+<h2 id="last-sentences-to-have-ready">Last sentences to have ready</h2>
+<ul>
+<li>"Let me first check the scope with you."</li>
+<li>"This is the simplest version. Now let me see where it breaks at our scale."</li>
+<li>"The source of truth is … Everything else can be rebuilt from it."</li>
+<li>"If this fails, the user sees …, and we recover by …"</li>
+<li>"I'd not build that yet, because …"</li>
+<li>"The weakest point of my design is …"</li>
+</ul>
+
+</article></div></main>
+<script src="assets/js/core.js"></script>
+<script src="assets/js/data/extra.js"></script>
+<script src="assets/js/labs.js"></script>
+</body>
+</html>

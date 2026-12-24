@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Distributed key-value store · System Design</title>
+<link rel="stylesheet" href="assets/css/style.css">
+<script>try{var t=JSON.parse(localStorage.getItem("sd.theme"));if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+</head>
+<body data-page="kv-store">
+<main><div class="page-grid"><nav class="toc"></nav><article class="content">
+
+<h1>Distributed key-value store</h1>
+<p class="lead">Build something like DynamoDB or Cassandra yourself. This is the classic infrastructure question: it brings partitioning, replication, quorums and repair together.</p>
+<div class="meta-row" data-progress></div>
+
+<h2 id="1-requirements">1. Requirements</h2>
+<p><b>Features:</b> <code>put(key, value)</code>, <code>get(key)</code>, <code>delete(key)</code>, values up to ~1 MB.</p>
+<p><b>Qualities:</b> grows by adding machines, always writable (AP) with <b>adjustable</b> consistency, p99 under 10 ms, no single point of failure.</p>
+<div class="callout tip"><span class="label">Ask first</span>"Should it stay writable during a network split, or must it be strictly consistent?" AP leads to the leaderless design below. CP leads to one Raft group per shard (as in etcd, CockroachDB, TiKV).</div>
+
+<h2 id="2-numbers">2. Numbers</h2>
+<p>100 TB of data × 3 copies = 300 TB. With 4 TB per node → <b>75 nodes, about 100 with headroom</b>. 1 million operations/s ÷ 100 nodes × 3 copies → about 30,000 per node: fine with SSDs.</p>
+
+<h2 id="3-the-building-blocks">3. The building blocks</h2>
+<div class="table-wrap"><table>
+<tr><th>Problem</th><th>Solution</th></tr>
+<tr><td>Which node has the key?</td><td><a href="sharding.html#consistent-hashing">Consistent hashing</a> with virtual nodes</td></tr>
+<tr><td>Node dies</td><td>3 copies on different machines and zones</td></tr>
+<tr><td>How fresh must a read be?</td><td><a href="replication.html#quorums">Quorum</a> N, W, R per request</td></tr>
+<tr><td>Simultaneous writes</td><td>Version vectors, or last write wins</td></tr>
+<tr><td>Short outage</td><td>Hinted handoff</td></tr>
+<tr><td>Copies differ</td><td>Read repair, <a href="structures.html#comparing-copies-merkle-tree">Merkle trees</a></td></tr>
+<tr><td>Who is alive?</td><td>Gossip</td></tr>
+<tr><td>Fast writes on disk</td><td><a href="databases.html#two-storage-engines">LSM tree</a></td></tr>
+</table></div>
+
+<h2 id="4-design">4. Design</h2>
+<div class="anim" id="anim-kv-design" data-anim="kv-design"></div>
+<h3 class="toc-item" id="inside-one-node">Inside one node</h3>
+<p>Write: commit log → memtable → OK → later SSTable. Read: memtable → Bloom filter of each file → index → block. In the background: compaction.</p>
+
+<h2 id="5-deep-dives">5. Deep dives</h2>
+<h3 class="toc-item" id="choosing-n-w-r">Choosing N, W, R</h3>
+<div class="table-wrap"><table>
+<tr><th>Setting</th><th>Behaviour</th></tr>
+<tr><td>N=3, W=2, R=2</td><td>Balanced. Survives one dead node.</td></tr>
+<tr><td>N=3, W=3, R=1</td><td>Fast reads, but one dead node stops writes</td></tr>
+<tr><td>N=3, W=1, R=1</td><td>Fastest, reads may be old</td></tr>
+</table></div>
+<h3 class="toc-item" id="deleting-is-harder-than-writing">Deleting is harder than writing</h3>
+<p>If you simply remove the value, a replica that was down brings it <b>back to life</b> during repair. So write a <b>tombstone</b> and keep it longer than the longest expected outage (Cassandra: 10 days). A node that was away longer must be rebuilt, not just reconnected.</p>
+<h3 class="toc-item" id="adding-a-node">Adding a node</h3>
+<p>It takes over a few virtual nodes from <i>many</i> others, copies their data in the background with limited bandwidth, and answers reads only when it is complete. Until then the old owners serve.</p>
+
+<h2 id="6-edge-cases">6. Edge cases</h2>
+<div class="table-wrap"><table>
+<tr><th>What if…</th><th>Answer</th></tr>
+<tr><td>fewer than W copies can be reached?</td><td>Error, or sloppy quorum: other nodes accept with a hint. Your choice between C and A.</td></tr>
+<tr><td>the write reached 1 copy, but W=2 failed?</td><td>The client gets an error, yet the value may appear later. Writes must be idempotent.</td></tr>
+<tr><td>the coordinator dies in the middle?</td><td>The client repeats it through another node.</td></tr>
+<tr><td>two clients write at the same moment?</td><td>Version vectors keep both, the app merges. With LWW one is lost.</td></tr>
+<tr><td>clocks differ (with LWW)?</td><td>A node with a fast clock wins for ever. Watch clock drift.</td></tr>
+<tr><td>one key is hot?</td><td>Client cache, more replicas for reads, split the key.</td></tr>
+<tr><td>gossip thinks a slow node is dead?</td><td>Suspicion levels (phi accrual) rather than a fixed timeout. Do not copy data around at once.</td></tr>
+<tr><td>a value has 100 MB?</td><td>Reject, or cut into pieces, or object store.</td></tr>
+</table></div>
+
+<h2 id="7-follow-up-questions">7. Follow-up questions</h2>
+<details class="sol"><summary>How would you add transactions?</summary>
+<p>Within one key: conditional write (compare and set) through a leader or Paxos round. Over several keys: co-locate them in one partition, or go to Raft per shard with two-phase commit between them, as Spanner does. It costs latency.</p>
+</details>
+<details class="sol"><summary>How do you support "all keys from A to F"?</summary>
+<p>Hash partitioning cannot. Either order by range (then handle hot ranges by splitting them automatically), or a composite key: hash the first part, sort by the second.</p>
+</details>
+
+<h2 id="in-one-minute">In one minute</h2>
+<div class="callout exam"><span class="label">Summary</span>Consistent hashing with virtual nodes, 3 replicas, coordinator with adjustable quorums, LSM storage, gossip, and three kinds of repair. Hardest points: conflicts, tombstones, sloppy quorums.</div>
+
+</article></div></main>
+<script src="assets/js/core.js"></script>
+<script src="assets/js/anim.js"></script>
+<script src="assets/js/anims/cases1.js"></script>
+<script>NCA.mount()</script>
+</body>
+</html>

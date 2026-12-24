@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Video platform (YouTube / Netflix) · System Design</title>
+<link rel="stylesheet" href="assets/css/style.css">
+<script>try{var t=JSON.parse(localStorage.getItem("sd.theme"));if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+</head>
+<body data-page="video">
+<main><div class="page-grid"><nav class="toc"></nav><article class="content">
+
+<h1>Video platform (YouTube / Netflix)</h1>
+<p class="lead">Upload videos, convert them, and play them smoothly for millions of people on any device. Combines large files, long-running work and extreme read traffic.</p>
+<div class="meta-row" data-progress></div>
+
+<h2 id="1-requirements">1. Requirements</h2>
+<p><b>Features:</b> upload, watch on all devices and speeds, title and thumbnail. <i>Left out:</i> comments, recommendations, live.</p>
+<p><b>Qualities:</b> playback starts in under 1 s and rarely stops, uploads survive a lost connection, processing may take minutes. 1 billion views a day, 500 hours uploaded per minute.</p>
+
+<h2 id="2-numbers">2. Numbers</h2>
+<p>Upload: 500 h/min × 1 GB per hour ≈ 8 GB/s raw. All versions together about 2 to 3 × that. Views: 1 billion × 5 min at 3 Mbit/s → on average <b>about 10 Tbit/s</b>. <b>Conclusion:</b> this is above all a CDN problem, and bandwidth is the largest cost.</p>
+
+<h2 id="3-api-and-data">3. API and data</h2>
+<pre><code>
+POST /v1/videos            {title, size}   → {video_id, upload_urls[]}
+GET  /v1/videos/{id}                       → {title, status, manifest_url}
+
+videos: video_id | owner | title | status: UPLOADING → PROCESSING → READY | FAILED | manifest_url
+</code></pre>
+
+<h2 id="4-design">4. Design</h2>
+<div class="anim" id="anim-video-design" data-anim="video-design"></div>
+
+<h2 id="5-deep-dives">5. Deep dives</h2>
+<h3 class="toc-item" id="processing-as-a-graph">Processing as a graph</h3>
+<p>Split → (video in each quality, audio, thumbnails, subtitles, content check in parallel) → join → publish. A workflow engine knows which steps are done and repeats only what failed.</p>
+<h3 class="toc-item" id="adaptive-streaming">Adaptive streaming</h3>
+<p>The video lies there as segments of 2 to 10 s in each quality. The <b>manifest</b> (HLS or DASH) lists them. The <i>player</i> decides, the server is only a file server. Short segments: quick start and quick switching. Long ones: better compression.</p>
+<h3 class="toc-item" id="saving-on-the-cdn">Saving on the CDN</h3>
+<ul>
+<li>The most popular 10 to 20% of the videos make up most views: bring them close to the users, even in advance.</li>
+<li>Rarely watched ones: fewer versions, served from the origin or cheaper regions.</li>
+<li>Large companies put their own servers inside internet providers (Netflix Open Connect).</li>
+</ul>
+<h3 class="toc-item" id="counting-views">Counting views</h3>
+<p>Not <code>UPDATE videos SET views = views + 1</code> (hot row). Events → stream → total every few seconds. Filter bots first. See <a href="ad-clicks.html">ad clicks</a>.</p>
+
+<h2 id="6-edge-cases">6. Edge cases</h2>
+<div class="table-wrap"><table>
+<tr><th>What if…</th><th>Answer</th></tr>
+<tr><td>the upload stops at 90%?</td><td>Multipart: only the missing parts are sent again.</td></tr>
+<tr><td>a file is broken or not a video?</td><td>The check step fails → FAILED with a clear reason. No endless retries.</td></tr>
+<tr><td>a 10-hour video blocks the workers?</td><td>Many small jobs, fair queue per user.</td></tr>
+<tr><td>a video goes viral?</td><td>The CDN handles it. Origin shield combines the misses.</td></tr>
+<tr><td>a video must be removed (copyright)?</td><td>Mark in the DB at once, no new signed URLs, purge the CDN.</td></tr>
+<tr><td>private videos?</td><td>Signed URLs or cookies with a short lifetime.</td></tr>
+<tr><td>the same video is uploaded again?</td><td>Compare by fingerprint (also finds re-encoded copies).</td></tr>
+<tr><td>only the first few qualities are ready?</td><td>Publish as soon as 360p/720p exist, and 4K later.</td></tr>
+</table></div>
+
+<h2 id="7-follow-up-questions">7. Follow-up questions</h2>
+<details class="sol"><summary>What changes for live streaming?</summary>
+<p>No processing in advance: the encoder sends to an ingest server (RTMP/SRT), which transcodes in real time and writes 1 to 2 s segments. Delay 5 to 30 s with HLS, 2 to 5 s with low-latency HLS, under 1 s with WebRTC, which is much harder to scale. At the start of a big match, millions request the same new segment at once: request coalescing at the edge.</p>
+</details>
+<details class="sol"><summary>How do you save the position for "continue watching"?</summary>
+<p>The player sends its position every ~10 s. Key-value store by (user, profile, video), last write wins. Losing one is harmless, so it can be buffered and written in batches.</p>
+</details>
+
+<h2 id="in-one-minute">In one minute</h2>
+<div class="callout exam"><span class="label">Summary</span>Direct multipart upload → object store → parallel transcoding of small chunks → segments and manifest → CDN → adaptive player. Hardest points: processing pipeline, CDN costs, viral videos.</div>
+
+</article></div></main>
+<script src="assets/js/core.js"></script>
+<script src="assets/js/anim.js"></script>
+<script src="assets/js/anims/cases2.js"></script>
+<script>NCA.mount()</script>
+</body>
+</html>

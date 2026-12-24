@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Search autocomplete · System Design</title>
+<link rel="stylesheet" href="assets/css/style.css">
+<script>try{var t=JSON.parse(localStorage.getItem("sd.theme"));if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+</head>
+<body data-page="autocomplete">
+<main><div class="page-grid"><nav class="toc"></nav><article class="content">
+
+<h1>Search autocomplete</h1>
+<p class="lead">Suggest the 10 best completions while the user is typing. The trick: everything is computed beforehand, and the request is only a lookup.</p>
+<div class="meta-row" data-progress></div>
+
+<h2 id="1-requirements">1. Requirements</h2>
+<p><b>Features:</b> top 10 for a prefix, sorted by popularity, trending topics. <i>Extras:</i> personal history, typing errors.</p>
+<p><b>Qualities:</b> p99 under 100 ms <i>including</i> network, very available, new trends within ~15 minutes. </p>
+
+<h2 id="2-numbers">2. Numbers</h2>
+<p>5 billion searches a day × ~5 requests each (after debouncing) ≈ <b>290,000/s</b>. Prefixes: 100 million different queries × ~10 prefixes, only those that occur often enough → ~200 million entries × 300 bytes ≈ <b>60 GB</b>: fits in memory, in a few shards.</p>
+
+<h2 id="3-the-structure">3. The structure</h2>
+<div class="anim" id="anim-trie" data-anim="trie"></div>
+<p>In production simply store <b>prefix → top 10</b> in a key-value store: <code>"sys" → ["system design", …]</code>. One read, easy to cache, easy to shard.</p>
+
+<h2 id="4-design">4. Design</h2>
+<div class="anim" id="anim-autocomplete-design" data-anim="autocomplete-design"></div>
+
+<h2 id="5-deep-dives">5. Deep dives</h2>
+<h3 class="toc-item" id="sharding">Sharding</h3>
+<p>By first letter is uneven ("s" is much larger than "x"). By hash of the prefix is even, and it works because each request needs only one entry.</p>
+<h3 class="toc-item" id="ranking">Ranking</h3>
+<p>Score = count, with old searches fading: <code>score = Σ count × 0.9^(age in days)</code>. Plus language, country, and personal history. Personal suggestions are merged <b>in the client</b>, so the shared part stays cacheable.</p>
+<h3 class="toc-item" id="updating">Updating</h3>
+<p>Build a complete new table offline, load it next to the old one, then switch a pointer. Never change a table in use. Problem in the new version? Switch back.</p>
+<h3 class="toc-item" id="typing-errors">Typing errors</h3>
+<p>Fall back only when there are few results: trigram index or edit distance 1. Popular mistakes can be precomputed ("facbook" → "facebook").</p>
+
+<h2 id="6-edge-cases">6. Edge cases</h2>
+<div class="table-wrap"><table>
+<tr><th>What if…</th><th>Answer</th></tr>
+<tr><td>answers arrive in the wrong order?</td><td>"sy" may arrive after "sys". The client ignores answers that do not match the current text.</td></tr>
+<tr><td>bots push a term?</td><td>Count each user once per query and day, detect anomalies.</td></tr>
+<tr><td>offensive or defamatory suggestions?</td><td>Blocklist at build time <b>and</b> a fast filter at serving time for urgent cases.</td></tr>
+<tr><td>private data appears (names, numbers)?</td><td>Only suggest what at least N different users have searched.</td></tr>
+<tr><td>an unknown prefix?</td><td>Show nothing. Never block typing.</td></tr>
+<tr><td>Chinese or Japanese input?</td><td>Index by Pinyin / Kana spelling as well.</td></tr>
+<tr><td>the service is slow?</td><td>After 100 ms show nothing or local history. It is only a help.</td></tr>
+</table></div>
+
+<h2 id="7-follow-up-questions">7. Follow-up questions</h2>
+<details class="sol"><summary>How does it work for product search in a shop?</summary>
+<p>Fewer entries but structured: products, brands, categories. Filter by stock. Elasticsearch with an edge n-gram index is enough and updates within seconds.</p>
+</details>
+<details class="sol"><summary>How do you measure success?</summary>
+<p>Share of searches that used a suggestion, typed characters saved, position of the click, and p99 latency.</p>
+</details>
+
+<h2 id="in-one-minute">In one minute</h2>
+<div class="callout exam"><span class="label">Summary</span>Search logs → offline count with decay → prefix → top 10 table → cache and CDN; stream job for trends; debounce in the client. Hardest points: freshness, filtering, very low latency.</div>
+
+</article></div></main>
+<script src="assets/js/core.js"></script>
+<script src="assets/js/anim.js"></script>
+<script src="assets/js/anims/cases1.js"></script>
+<script src="assets/js/anims/scale.js"></script>
+<script>NCA.mount()</script>
+</body>
+</html>

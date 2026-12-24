@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Payment system · System Design</title>
+<link rel="stylesheet" href="assets/css/style.css">
+<script>try{var t=JSON.parse(localStorage.getItem("sd.theme"));if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+</head>
+<body data-page="payments">
+<main><div class="page-grid"><nav class="toc"></nav><article class="content">
+
+<h1>Payment system</h1>
+<p class="lead">Accept payments for shops through an external card provider. Moderate traffic, but no mistakes allowed. Interviewers want to see how carefully you think about <b>failure in the middle</b>.</p>
+<div class="meta-row" data-progress></div>
+
+<h2 id="1-requirements">1. Requirements</h2>
+<p><b>Features:</b> pay, refund, show status, pay out to shops. <i>Left out:</i> fraud model, currencies (mention them).</p>
+<p><b>Qualities:</b> <b>never charge twice, never lose a payment</b>, everything traceable, better to refuse than be wrong (CP). Card data never touches our servers.</p>
+
+<h2 id="2-numbers">2. Numbers</h2>
+<p>10 million payments a day ≈ <b>120/s</b>, peak 1,000/s. One relational database is enough. <b>Say that:</b> the problem is correctness, not scale.</p>
+
+<h2 id="3-api-and-data">3. API and data</h2>
+<pre><code>
+POST /v1/payments   {order_id, amount: 5000, currency: "SGD", token}   Idempotency-Key: …
+GET  /v1/payments/{id}
+POST /v1/payments/{id}/refunds   {amount}
+POST /webhooks/provider
+
+payments: id | idempotency_key UNIQUE | order_id | amount (integer cents) | currency | status | provider_ref
+          CREATED → PROCESSING → SUCCEEDED | FAILED | UNKNOWN → …;  SUCCEEDED → REFUNDED
+ledger:   entry_id | txn_id | account | amount (+/−) | time          append only, sum per txn_id = 0
+</code></pre>
+
+<h2 id="4-design">4. Design</h2>
+<div class="anim" id="anim-payment-design" data-anim="payment-design"></div>
+
+<h2 id="5-deep-dives">5. Deep dives</h2>
+<h3 class="toc-item" id="idempotency-at-every-border">Idempotency at every border</h3>
+<p>Shop → us: their key. Us → provider: our payment ID as key. Provider → us (webhook): their event ID. Every step may be repeated.</p>
+<div class="anim" id="anim-idempotency" data-anim="idempotency"></div>
+<h3 class="toc-item" id="the-unknown-result">The unknown result</h3>
+<p>After a timeout the state is UNKNOWN, not FAILED. A job asks the provider after 1 min, 5 min, 1 h… The user sees "being processed". Only a clear answer changes the state.</p>
+<h3 class="toc-item" id="double-entry-ledger">Double-entry ledger</h3>
+<p>A balance as a single number does not explain itself. In the ledger each movement is two entries that add up to 0. The balance is the sum (stored as a snapshot for speed). Mistakes are not erased but corrected by a new entry.</p>
+<h3 class="toc-item" id="reconciliation">Reconciliation</h3>
+<p>Every day compare: our ledger ↔ provider's report ↔ bank statement. Three kinds of difference: only with us, only with them, different amount. Known patterns are fixed automatically, the rest goes to a person.</p>
+
+<h2 id="6-edge-cases">6. Edge cases</h2>
+<div class="table-wrap"><table>
+<tr><th>What if…</th><th>Answer</th></tr>
+<tr><td>the user pays twice in two tabs?</td><td>One successful payment per order (unique constraint on <code>order_id</code> for successful ones).</td></tr>
+<tr><td>the webhook arrives before the answer to our call?</td><td>Both go through the same state machine. Order does not matter.</td></tr>
+<tr><td>webhooks are lost?</td><td>The query job catches it.</td></tr>
+<tr><td>a forged webhook?</td><td>Check the signature and time.</td></tr>
+<tr><td>the refund is larger than the payment?</td><td>Check the sum of all refunds in the same transaction, with the payment row locked.</td></tr>
+<tr><td>our database fails after the charge?</td><td>CREATED was saved <i>before</i> the call. On restart: ask for the status.</td></tr>
+<tr><td>an old "failed" event comes after "succeeded"?</td><td>The state machine only allows valid transitions.</td></tr>
+<tr><td>amounts like 0.1 + 0.2?</td><td>Integers in the smallest unit. Note: yen has no decimals, Kuwaiti dinar three.</td></tr>
+<tr><td>the provider is down?</td><td>Second provider for new payments. Never send a payment with unknown state to the second.</td></tr>
+</table></div>
+
+<h2 id="7-follow-up-questions">7. Follow-up questions</h2>
+<details class="sol"><summary>How would you build a wallet with transfers between users?</summary>
+<p>Both accounts in one database: a transaction that locks both rows in fixed order, checks the balance and writes two ledger entries. On different shards: saga with a "money in transit" account, so that the sum is right at every moment.</p>
+</details>
+<details class="sol"><summary>Synchronous or asynchronous?</summary>
+<p>Accept synchronously and save, execute asynchronously, and wait up to a few seconds for the result, since most are done by then. Otherwise "being processed".</p>
+</details>
+<details class="sol"><summary>One very active shop account is a hot row. What now?</summary>
+<p>Do not update a balance on each payment. Only append ledger entries, and add them up periodically. For balances that must not go below 0, reserve in sub-accounts.</p>
+</details>
+
+<h2 id="in-one-minute">In one minute</h2>
+<div class="callout exam"><span class="label">Summary</span>Save the intent, idempotency keys at each border, state machine with "unknown", webhooks + queries, double-entry ledger, daily reconciliation. Hardest points: timeouts, duplicates, proof.</div>
+
+</article></div></main>
+<script src="assets/js/core.js"></script>
+<script src="assets/js/anim.js"></script>
+<script src="assets/js/anims/basics.js"></script>
+<script src="assets/js/anims/cases2.js"></script>
+<script>NCA.mount()</script>
+</body>
+</html>

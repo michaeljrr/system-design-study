@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Notification system · System Design</title>
+<link rel="stylesheet" href="assets/css/style.css">
+<script>try{var t=JSON.parse(localStorage.getItem("sd.theme"));if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+</head>
+<body data-page="notifications">
+<main><div class="page-grid"><nav class="toc"></nav><article class="content">
+
+<h1>Notification system</h1>
+<p class="lead">Send push, SMS, email and in-app messages on behalf of many services. Little storage, much coordination: preferences, priorities, unreliable providers.</p>
+<div class="meta-row" data-progress></div>
+
+<h2 id="1-requirements">1. Requirements</h2>
+<p><b>Features:</b> several channels, templates and languages, user preferences and quiet hours, scheduled and mass sending, delivery statistics.</p>
+<p><b>Qualities:</b> login codes within seconds, marketing may take hours, <b>no loss</b>, duplicates rare. 1 billion a day.</p>
+
+<h2 id="2-numbers">2. Numbers</h2>
+<p>1 billion a day ≈ <b>12,000/s</b>, and a campaign to 50 million people in 30 minutes adds <b>28,000/s</b>. The limit is usually the <i>provider</i>, not us.</p>
+
+<h2 id="3-api-and-data">3. API and data</h2>
+<pre><code>
+POST /v1/notifications  {event_id, user_ids | segment, type: "order_shipped", data: {…}, priority}
+
+devices:      user_id | token | platform | last_seen
+preferences:  user_id | type | channel | on/off | quiet hours | time zone
+deliveries:   (event_id, user_id, channel) UNIQUE | status | provider_id | time
+</code></pre>
+<p>The unique key at the bottom <b>is</b> the protection against duplicates.</p>
+
+<h2 id="4-design">4. Design</h2>
+<div class="anim" id="anim-notify-design" data-anim="notify-design"></div>
+
+<h2 id="5-deep-dives">5. Deep dives</h2>
+<h3 class="toc-item" id="priorities">Priorities</h3>
+<p>Separate queues <i>and</i> separate workers. With one queue, the login code waits behind 50 million coupons.</p>
+<h3 class="toc-item" id="a-campaign-to-50-million-users">A campaign to 50 million users</h3>
+<p>Do not put 50 million entries on the queue in one go. A coordinator walks through the segment in pages of 1,000 and creates one job per page, at a rate that the provider permits. It saves its position, so it can continue after a crash, and it can be <b>stopped</b>.</p>
+<h3 class="toc-item" id="exactly-once">Exactly once?</h3>
+<p>Impossible: if the worker dies after the provider accepted but before we recorded it, we do not know. Decide per type: for a login code send again (better twice than never), for marketing do not (better never than twice).</p>
+
+<h2 id="6-edge-cases">6. Edge cases</h2>
+<div class="table-wrap"><table>
+<tr><th>What if…</th><th>Answer</th></tr>
+<tr><td>the user switched this off a second ago?</td><td>Check preferences right <b>before sending</b>, not only when queueing.</td></tr>
+<tr><td>the token is no longer valid?</td><td>The provider reports it. Delete it, or you will be throttled.</td></tr>
+<tr><td>the user has 4 devices?</td><td>Push to all, dismiss on the others once read. For email only one.</td></tr>
+<tr><td>30 people like one photo?</td><td>Bundle: "Ann and 29 others". Wait a few minutes in a window per (user, type).</td></tr>
+<tr><td>it is night for the user?</td><td>Schedule for the morning in their time zone. Not for security alerts.</td></tr>
+<tr><td>the provider is down?</td><td>Backoff, second provider, breaker. Drop messages past their expiry.</td></tr>
+<tr><td>an error sends the same thing to everybody?</td><td>Emergency stop per campaign, limit per user and day, test on 1% first.</td></tr>
+<tr><td>emails land in spam?</td><td>SPF, DKIM, DMARC; separate domains for marketing and important mail; respect unsubscribes at once.</td></tr>
+</table></div>
+
+<h2 id="7-follow-up-questions">7. Follow-up questions</h2>
+<details class="sol"><summary>How do you build the in-app inbox (the bell)?</summary>
+<p>Store notifications by user, newest first (user ID as partition key), with a <code>last_seen</code> mark instead of a "read" flag per row. The red number is counted from it. New ones arrive by SSE if the app is open.</p>
+</details>
+<details class="sol"><summary>How do you know that messages arrive?</summary>
+<p>Per provider and channel: sent, accepted, delivered, opened. Alert if the delivery rate of one provider falls: it often fails silently.</p>
+</details>
+
+<h2 id="in-one-minute">In one minute</h2>
+<div class="callout exam"><span class="label">Summary</span>One API, check preferences, queues by priority and channel, workers per provider with limits and retries, delivery log with a unique key. Hardest points: priorities, mass sending, uncertain delivery.</div>
+
+</article></div></main>
+<script src="assets/js/core.js"></script>
+<script src="assets/js/anim.js"></script>
+<script src="assets/js/anims/cases1.js"></script>
+<script>NCA.mount()</script>
+</body>
+</html>

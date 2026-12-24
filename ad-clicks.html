@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ad click aggregator &amp; top-K · System Design</title>
+<link rel="stylesheet" href="assets/css/style.css">
+<script>try{var t=JSON.parse(localStorage.getItem("sd.theme"));if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+</head>
+<body data-page="ad-clicks">
+<main><div class="page-grid"><nav class="toc"></nav><article class="content">
+
+<h1>Ad click aggregator &amp; top-K</h1>
+<p class="lead">Count clicks on ads per minute, quickly for the dashboard and exactly for the bill. The model question for stream processing. "Top K songs / videos / hashtags" uses the same parts.</p>
+<div class="meta-row" data-progress></div>
+
+<h2 id="1-requirements">1. Requirements</h2>
+<p><b>Features:</b> record a click and redirect, show clicks per ad and minute, filter by time and country, top 100 ads.</p>
+<p><b>Qualities:</b> visible within 1 minute, <b>bills are exact</b>, no click lost, redirect under 100 ms. 1 billion clicks a day.</p>
+
+<h2 id="2-numbers">2. Numbers</h2>
+<p>≈ <b>12,000/s</b>, peak 50,000/s. 200 bytes each → 200 GB a day raw. Aggregated: 2M ads × minutes with activity ≈ a few hundred million small rows a day. Dashboards read only those.</p>
+
+<h2 id="3-api-and-data">3. API and data</h2>
+<pre><code>
+GET /click?ad=7&amp;imp=&lt;signed impression id&gt;   → 302 to the advertiser
+GET /v1/ads/7/stats?from=…&amp;to=…&amp;by=minute
+
+raw (object store, Parquet):  event_id | ad_id | user | time | country
+agg (OLAP):                   (ad_id, minute, country) → clicks, unique_users (HLL sketch)
+</code></pre>
+
+<h2 id="4-design">4. Design</h2>
+<div class="anim" id="anim-adclick-design" data-anim="adclick-design"></div>
+
+<h2 id="5-deep-dives">5. Deep dives</h2>
+<h3 class="toc-item" id="exactly-once-in-the-result">Exactly once in the result</h3>
+<p>Log keeps everything → the stream job stores its counts and its log position together (checkpoint) → output as <b>upsert</b> "(ad 7, 12:05) = 412", not "+1". If the job repeats something, the same number is written.</p>
+<h3 class="toc-item" id="late-clicks">Late clicks</h3>
+<div class="anim" id="anim-watermark" data-anim="watermark"></div>
+<h3 class="toc-item" id="top-k">Top K</h3>
+<div class="anim" id="anim-count-min" data-anim="count-min"></div>
+<div class="table-wrap"><table>
+<tr><th></th><th>Exact</th><th>Approximate</th></tr>
+<tr><td>How</td><td>Count per item (partitioned), top K of each partition, merge</td><td>Count-Min + heap</td></tr>
+<tr><td>Memory</td><td>One counter per item</td><td>A few MB</td></tr>
+<tr><td>Use</td><td>Billing, daily lists</td><td>Live trending</td></tr>
+</table></div>
+<p><b>Last hour, sliding:</b> keep 60 one-minute buckets. Every minute add the newest and subtract the oldest.</p>
+
+<h2 id="6-edge-cases">6. Edge cases</h2>
+<div class="table-wrap"><table>
+<tr><th>What if…</th><th>Answer</th></tr>
+<tr><td>somebody clicks 100 times?</td><td>One click per impression ID. Later fraud checks subtract more.</td></tr>
+<tr><td>a forged click?</td><td>The impression ID is signed and expires.</td></tr>
+<tr><td>the stream job is down for an hour?</td><td>The clicks wait in Kafka (7 days). It catches up. The dashboard shows "data until 12:05".</td></tr>
+<tr><td>one ad gets half of all clicks?</td><td>Split the key, add up in a second step.</td></tr>
+<tr><td>there was a bug for a week?</td><td>Recalculate from the raw data into a new table, then switch.</td></tr>
+<tr><td>stream and batch disagree?</td><td>Batch wins. Alert above 1%.</td></tr>
+<tr><td>a customer asks for a whole year?</td><td>Rollups per hour and day. Never read minutes for a year.</td></tr>
+<tr><td>unique visitors over a month?</td><td>Daily numbers cannot be added up. Merge HyperLogLog sketches.</td></tr>
+</table></div>
+
+<h2 id="7-follow-up-questions">7. Follow-up questions</h2>
+<details class="sol"><summary>Why not write the clicks straight into the database and use GROUP BY?</summary>
+<p>At 100/s: yes, do it! At 50,000/s every dashboard query reads billions of rows, and writes and reads disturb each other. Aggregating beforehand makes the query about 1,000 times smaller.</p>
+</details>
+<details class="sol"><summary>How do you stop an ad as soon as its budget is used up?</summary>
+<p>The delay between click and count means overspending. Keep a budget counter in Redis, let each ad server take small portions, and slow down as the end approaches (pacing). Charge at most the budget.</p>
+</details>
+
+<h2 id="in-one-minute">In one minute</h2>
+<div class="callout exam"><span class="label">Summary</span>Click service → log → stream aggregation per minute with watermark → OLAP; raw data → nightly recount for bills. Hardest points: duplicates, late events, hot ads.</div>
+
+</article></div></main>
+<script src="assets/js/core.js"></script>
+<script src="assets/js/anim.js"></script>
+<script src="assets/js/anims/cases2.js"></script>
+<script src="assets/js/anims/data2.js"></script>
+<script src="assets/js/anims/scale.js"></script>
+<script>NCA.mount()</script>
+</body>
+</html>

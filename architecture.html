@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Services, storage &amp; operations · System Design</title>
+<link rel="stylesheet" href="assets/css/style.css">
+<script>try{var t=JSON.parse(localStorage.getItem("sd.theme"));if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+</head>
+<body data-page="architecture">
+<main><div class="page-grid"><nav class="toc"></nav><article class="content">
+
+<h1>Services, storage &amp; operations</h1>
+<p class="lead">How you cut a system into parts, where files live, how you ship changes and how you notice problems. These subjects often come up in the last ten minutes, and separate people who have run systems from people who have read about them.</p>
+<div class="meta-row" data-progress></div>
+
+<h2 id="monolith-or-microservices">Monolith or microservices</h2>
+<div class="table-wrap"><table>
+<tr><th></th><th>Monolith</th><th>Microservices</th></tr>
+<tr><td>Good</td><td>Simple, fast calls, one transaction, easy debugging</td><td>Teams ship independently, scale separately, failures isolated</td></tr>
+<tr><td>Bad</td><td>One deploy for all, one bug can stop everything</td><td>Network failures, distributed data, much more to run</td></tr>
+<tr><td>Choose when</td><td>One or a few teams</td><td>Many teams get in each other's way</td></tr>
+</table></div>
+<p><b>Rules if you split:</b> cut by business area (orders, payments), not by layer. <b>Each service owns its data</b>: nobody else reads its tables. If two services must always be deployed together, they should be one (a "distributed monolith" has the disadvantages of both).</p>
+<p><b>Moving from one to the other:</b> strangler pattern. Put a router in front, move one function at a time, keep the old one until the new one has proven itself.</p>
+
+<h2 id="how-services-find-and-talk-to-each-other">How services find and talk to each other</h2>
+<ul>
+<li><b>Service discovery:</b> instances register themselves (Consul, Kubernetes DNS), callers ask by name.</li>
+<li><b>Service mesh</b> (Istio, Linkerd): a small proxy next to each service does TLS, retries, limits and metrics, so the code does not have to. Costs latency and complexity.</li>
+<li><b>Backend for frontend:</b> one API layer per client type (mobile, web) that combines calls.</li>
+</ul>
+
+<h2 id="where-the-code-runs">Where the code runs</h2>
+<div class="table-wrap"><table>
+<tr><th></th><th>Virtual machines</th><th>Containers (Kubernetes)</th><th>Serverless functions</th></tr>
+<tr><td>Start</td><td>Minutes</td><td>Seconds</td><td>Milliseconds to seconds (<b>cold start</b>)</td></tr>
+<tr><td>Good for</td><td>Databases, special needs</td><td>Most services</td><td>Rare or spiky events, glue</td></tr>
+<tr><td>Watch out</td><td>Unused capacity</td><td>Operating it</td><td>Time limits, too many DB connections, cost at constant load</td></tr>
+</table></div>
+<p><b>Autoscaling edge cases:</b> new servers take minutes, so scale <i>before</i> a known peak. Scale on queue length or requests, not only CPU. And if 200 new servers each open 50 connections, the <b>database</b> falls over.</p>
+
+<h2 id="files-object-storage">Files: object storage</h2>
+<div class="anim" id="anim-presigned" data-anim="presigned"></div>
+<div class="table-wrap"><table>
+<tr><th></th><th>Block storage</th><th>File storage</th><th>Object storage</th></tr>
+<tr><td>Like</td><td>A disk on one machine</td><td>A network folder</td><td>Key → whole file over HTTP</td></tr>
+<tr><td>Change part of it</td><td>Yes</td><td>Yes</td><td>No, replace it</td></tr>
+<tr><td>For</td><td>Databases</td><td>Old applications</td><td>Images, video, backups, data lake</td></tr>
+</table></div>
+<p>S3 is designed for 99.999999999% durability (eleven nines) by spreading pieces over zones with <b>erasure coding</b>: e.g. 10 data pieces + 4 parity pieces survive any 4 losses with 1.4 × the space, rather than 3 × for three copies. Cost: rebuilding needs more CPU and network.</p>
+
+<h2 id="shipping-changes-safely">Shipping changes safely</h2>
+<div class="anim" id="anim-deploys" data-anim="deploys"></div>
+<div class="table-wrap"><table>
+<tr><th>Strategy</th><th>How</th><th>Rollback</th></tr>
+<tr><td>Rolling</td><td>Replace servers a few at a time</td><td>Slow</td></tr>
+<tr><td>Blue-green</td><td>A second complete set, then switch</td><td>Instant, double cost for a while</td></tr>
+<tr><td>Canary</td><td>1% → 10% → 100%, watching the numbers</td><td>Fast, small damage</td></tr>
+<tr><td>Feature flag</td><td>The code is there, but switched off</td><td>Instant, without a deploy</td></tr>
+</table></div>
+
+<h2 id="noticing-problems-observability">Noticing problems: observability</h2>
+<div class="table-wrap"><table>
+<tr><th></th><th>Answers</th><th>Cost</th></tr>
+<tr><td><b>Metrics</b></td><td>Is something wrong?</td><td>Low</td></tr>
+<tr><td><b>Traces</b></td><td>Where in the chain is it slow?</td><td>Medium: sample 1%, plus all errors</td></tr>
+<tr><td><b>Logs</b></td><td>What exactly happened?</td><td>High</td></tr>
+</table></div>
+<ul>
+<li>Four <b>golden signals</b> per service: latency, traffic, errors, saturation.</li>
+<li>Alert on what <b>users feel</b> (error rate, latency), not on CPU. Each alert needs an action.</li>
+<li>Pass a <b>trace ID</b> through every call and every queue message.</li>
+</ul>
+<div class="say">"I'd watch p99 latency and error rate of the booking API, queue lag, cache hit rate and replication lag. I'd page someone if the error rate stays above 1% for 5 minutes."</div>
+
+<h2 id="many-customers-on-one-system">Many customers on one system</h2>
+<div class="table-wrap"><table>
+<tr><th></th><th>Shared tables</th><th>Own schema</th><th>Own database</th></tr>
+<tr><td>Cost per customer</td><td>Lowest</td><td>Medium</td><td>High</td></tr>
+<tr><td>Isolation</td><td>Weakest: one forgotten <code>WHERE tenant_id</code> leaks data</td><td>Better</td><td>Best</td></tr>
+<tr><td>Choose for</td><td>Thousands of small ones</td><td>Some</td><td>Large or regulated ones</td></tr>
+</table></div>
+<p>Use row-level security as a second safety net, and limits per tenant against <b>noisy neighbours</b>.</p>
+
+<h2 id="cost">Cost</h2>
+<p>Mention it: it impresses. Typical big items are network traffic out of the cloud (hence CDN), idle servers, forgotten storage, and logs. Levers: move old data to cheaper storage classes, spot machines for interruptible jobs, compress, sample.</p>
+
+<h2 id="interview-questions">Interview questions</h2>
+<details class="sol"><summary>Would you use microservices for this?</summary>
+<p>"With one team, no. I'd build a monolith with clear modules, and take out what scales very differently, such as video processing. The boundaries are drawn so that a later split is easy."</p>
+</details>
+<details class="sol"><summary>How do you change a database schema while two versions of the code are running?</summary>
+<p>Every step must work with the old <i>and</i> the new code: add column → write both → backfill → read new → stop writing old → drop. Each is a deploy of its own that can be undone.</p>
+</details>
+<details class="sol"><summary>It is 3 a.m. and p99 latency has tripled. What do you do?</summary>
+<p>First reduce the harm: was there a deploy or config change in the last hour? Roll it back. Then narrow it down: all endpoints or one, all servers or one, which zone? Follow a slow trace to the slow part. Check saturation: connections, CPU, queue lag. Tell people what is going on. Look for the root cause afterwards.</p>
+</details>
+
+</article></div></main>
+<script src="assets/js/core.js"></script>
+<script src="assets/js/anim.js"></script>
+<script src="assets/js/anims/scale.js"></script>
+<script>NCA.mount()</script>
+</body>
+</html>

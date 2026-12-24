@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Edge-case playbook · System Design</title>
+<link rel="stylesheet" href="assets/css/style.css">
+<script>try{var t=JSON.parse(localStorage.getItem("sd.theme"));if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+</head>
+<body data-page="edge-cases">
+<main><div class="page-grid"><nav class="toc"></nav><article class="content">
+
+<h1>Edge-case playbook</h1>
+<p class="lead">Interviewers rarely ask "tell me about idempotency". They ask <b>"what happens if…?"</b> This page collects those questions with short answers you can say aloud. Cover the right-hand column and test yourself.</p>
+<div class="meta-row" data-progress></div>
+
+<h2 id="how-to-answer-any-what-if">How to answer any "what if"</h2>
+<ol>
+<li><b>Who notices?</b> What does the user see right now?</li>
+<li><b>What is lost or wrong?</b> Data, money, order?</li>
+<li><b>How is it contained?</b> Timeout, limit, fallback.</li>
+<li><b>How does it recover?</b> Retry, replay, repair. By itself or by a human?</li>
+<li><b>How do we find out?</b> Metric and alert.</li>
+</ol>
+<div class="say">"If Redis dies, users see slower pages but no errors. No data is lost, since the database is the source of truth. The app limits its database queries to 2,000 per second and serves reduced pages above that. A replica takes over in about 30 seconds, and we alert on the hit rate."</div>
+
+<h2 id="requests-and-clients">Requests and clients</h2>
+<div class="table-wrap"><table>
+<tr><th>What if…</th><th>Answer</th></tr>
+<tr><td>the same request arrives twice?</td><td>Idempotency key with a unique constraint. Return the saved answer.</td></tr>
+<tr><td>the client times out, but we finished?</td><td>Same. The client retries with the same key.</td></tr>
+<tr><td>the user double-clicks?</td><td>Disable the button <b>and</b> use a key. The client alone is never enough.</td></tr>
+<tr><td>two devices of one user act at once?</td><td>Conditional update or version. Tell the other device by push.</td></tr>
+<tr><td>the client's clock is wrong?</td><td>Order by server time or sequence number. Client time is only for display.</td></tr>
+<tr><td>a client goes offline for a week?</td><td>Sync by cursor: "everything after X". If X is too old: full sync.</td></tr>
+<tr><td>an old app version calls us?</td><td>Keep the old API version. Minimum version with a forced update as a last resort.</td></tr>
+<tr><td>someone sends 100 MB of JSON?</td><td>Size limit at the gateway: <code>413</code>.</td></tr>
+<tr><td>a page number of 1 million is requested?</td><td>Cursor, not offset. Limit the depth.</td></tr>
+</table></div>
+
+<h2 id="traffic">Traffic</h2>
+<div class="table-wrap"><table>
+<tr><th>What if…</th><th>Answer</th></tr>
+<tr><td>traffic grows 10× in a minute?</td><td>CDN and cache absorb reads, a queue absorbs writes, shed the rest. Autoscaling takes minutes.</td></tr>
+<tr><td>one item goes viral?</td><td>Hot key: local cache in every app server, copies of the key, request coalescing.</td></tr>
+<tr><td>one user has 100 million followers?</td><td>Do not push, merge on read.</td></tr>
+<tr><td>one customer uses 90% of the capacity?</td><td>Limits per tenant, fair queue, own shard or cell.</td></tr>
+<tr><td>all clients reconnect together?</td><td>Exponential backoff with jitter, limit new connections.</td></tr>
+<tr><td>everybody schedules for midnight?</td><td>Random offset, scale up beforehand, priorities.</td></tr>
+<tr><td>bots buy all the tickets?</td><td>Waiting room, limits per account and card, CAPTCHA, delayed confirmation.</td></tr>
+</table></div>
+
+<h2 id="cache">Cache</h2>
+<div class="table-wrap"><table>
+<tr><th>What if…</th><th>Answer</th></tr>
+<tr><td>the cache is down?</td><td>Limit DB load, stale local copies, replica takes over, warm up slowly.</td></tr>
+<tr><td>a hot key expires?</td><td>Single-flight lock, serve stale while refreshing.</td></tr>
+<tr><td>many keys expire together?</td><td>Random part in the TTL.</td></tr>
+<tr><td>people ask for IDs that don't exist?</td><td>Cache the "not found" briefly, Bloom filter.</td></tr>
+<tr><td>the DB write works, but the cache delete fails?</td><td>TTL limits the damage. Better: delete via CDC with retries.</td></tr>
+<tr><td>a user must see their change at once?</td><td>Write it to their cache, or read from the leader for a few seconds.</td></tr>
+</table></div>
+
+<h2 id="database">Database</h2>
+<div class="table-wrap"><table>
+<tr><th>What if…</th><th>Answer</th></tr>
+<tr><td>the primary dies?</td><td>Automatic failover in 10 to 60 s. Meanwhile, reads from replicas, writes fail or queue. With async replication the last writes may be lost.</td></tr>
+<tr><td>the old primary comes back?</td><td>Fencing by term. It must rejoin as a follower.</td></tr>
+<tr><td>the replica is behind?</td><td>Read your own writes from the leader. Take very slow replicas out.</td></tr>
+<tr><td>two transactions deadlock?</td><td>One is killed, retry it. Prevent by a fixed lock order.</td></tr>
+<tr><td>two users book the same seat?</td><td>Conditional update or unique constraint. One wins.</td></tr>
+<tr><td>the disk is full?</td><td>Alert at 70%. Archive or shard early. It is one of the most common real outages.</td></tr>
+<tr><td>somebody deletes a table?</td><td>Point-in-time recovery. Replicas do not help.</td></tr>
+<tr><td>one shard is hot?</td><td>Split the key or shard, cache it, move big tenants.</td></tr>
+<tr><td>a query needs all shards?</td><td>Scatter-gather with a time limit, or a second table with another key.</td></tr>
+<tr><td>a migration must run without downtime?</td><td>Expand, write both, backfill, switch, contract.</td></tr>
+</table></div>
+
+<h2 id="queues-and-workers">Queues and workers</h2>
+<div class="table-wrap"><table>
+<tr><th>What if…</th><th>Answer</th></tr>
+<tr><td>a worker dies in the middle?</td><td>Message becomes visible again, another worker repeats it. So: idempotent.</td></tr>
+<tr><td>the same message comes twice?</td><td>Event ID stored in the same transaction as the effect.</td></tr>
+<tr><td>messages come out of order?</td><td>Partition by key, version numbers, ignore older ones.</td></tr>
+<tr><td>a message always fails?</td><td>Dead-letter queue after N tries, with an alert.</td></tr>
+<tr><td>the queue keeps growing?</td><td>Alert on the <b>age</b> of the oldest message. Scale workers, drop what has expired, slow the producers.</td></tr>
+<tr><td>the queue itself is down?</td><td>Outbox: events wait in the database.</td></tr>
+<tr><td>the DB is saved but the event is not sent?</td><td>Outbox or CDC.</td></tr>
+<tr><td>a job takes longer than its lease?</td><td>Renew the lease while working. Check the fencing token when writing.</td></tr>
+</table></div>
+
+<h2 id="services-and-network">Services and network</h2>
+<div class="table-wrap"><table>
+<tr><th>What if…</th><th>Answer</th></tr>
+<tr><td>a dependency is slow?</td><td>Timeout, bulkhead, circuit breaker, fallback.</td></tr>
+<tr><td>a dependency is down for an hour?</td><td>Queue what can wait, serve reduced features.</td></tr>
+<tr><td>the network splits?</td><td>Majority side continues, minority refuses writes (CP), or both continue and merge later (AP).</td></tr>
+<tr><td>a whole zone fails?</td><td>Run in 3 zones with spare capacity.</td></tr>
+<tr><td>a whole region fails?</td><td>Promote the second region. Know RTO and RPO.</td></tr>
+<tr><td>a bad version is deployed?</td><td>Canary with automatic rollback, feature flags.</td></tr>
+<tr><td>a certificate expires?</td><td>Automatic renewal and an alert 30 days before.</td></tr>
+<tr><td>a server is alive but slow?</td><td>Compare latencies between servers, eject outliers.</td></tr>
+<tr><td>clocks differ between servers?</td><td>Never decide correctness by wall clock. Sequence numbers, leases with a margin.</td></tr>
+</table></div>
+
+<h2 id="money-and-third-parties">Money and third parties</h2>
+<div class="table-wrap"><table>
+<tr><th>What if…</th><th>Answer</th></tr>
+<tr><td>the payment provider times out?</td><td>State "unknown". Ask with the same key. Never assume failure.</td></tr>
+<tr><td>a webhook comes twice, or never?</td><td>Deduplicate by event ID. Also poll for payments that stay open.</td></tr>
+<tr><td>payment works, but the seat is gone?</td><td>Automatic refund as a compensation step.</td></tr>
+<tr><td>our numbers and the bank's differ?</td><td>Daily reconciliation, work through the differences.</td></tr>
+<tr><td>prices change during checkout?</td><td>Store the price with the cart, check again when paying, ask on a difference.</td></tr>
+<tr><td>amounts are rounded?</td><td>Integers in cents plus the currency. Never floating point.</td></tr>
+</table></div>
+
+<h2 id="data-and-content">Data and content</h2>
+<div class="table-wrap"><table>
+<tr><th>What if…</th><th>Answer</th></tr>
+<tr><td>a user deletes a post that was already pushed to feeds?</td><td>Feeds hold only IDs. Filter deleted ones on read, clean up later.</td></tr>
+<tr><td>a user makes their account private?</td><td>Check permissions <b>on read</b>, not only when pushing.</td></tr>
+<tr><td>someone demands deletion of all their data?</td><td>Delete by user ID in all stores, crypto-shredding for backups.</td></tr>
+<tr><td>an uploaded file is malware?</td><td>Quarantine until scanned, own domain, checked file type.</td></tr>
+<tr><td>the database points to a file that does not exist?</td><td>Upload first, then save the reference. A regular job compares both.</td></tr>
+<tr><td>two people upload the same file?</td><td>Hash of the content, stored once, with a reference count.</td></tr>
+<tr><td>daylight saving time comes?</td><td>Store in UTC <b>plus the time zone name</b>. "9:00 daily" is computed in local time: 2:30 may exist twice or never.</td></tr>
+</table></div>
+
+<h2 id="find-the-hot-key">Find the hot key</h2>
+<p>A question that nearly always comes. Prepare it for your design:</p>
+<div class="table-wrap"><table>
+<tr><th>System</th><th>Hot key</th><th>Answer</th></tr>
+<tr><td>Twitter</td><td>Celebrity post</td><td>Pull, local cache</td></tr>
+<tr><td>Ticketmaster</td><td>One concert</td><td>Waiting room, queue per event</td></tr>
+<tr><td>URL shortener</td><td>One viral link</td><td>CDN or local cache</td></tr>
+<tr><td>Chat</td><td>Huge group</td><td>Do not push to all, load on opening</td></tr>
+<tr><td>Ad clicks</td><td>One big campaign</td><td>Split the key</td></tr>
+<tr><td>Uber</td><td>Stadium after a match</td><td>Smaller cells, batch matching</td></tr>
+<tr><td>Metrics</td><td>One label with many values</td><td>Forbid it</td></tr>
+</table></div>
+
+</article></div></main>
+<script src="assets/js/core.js"></script>
+</body>
+</html>

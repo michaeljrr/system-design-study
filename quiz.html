@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Question Bank · System Design</title>
+<link rel="stylesheet" href="assets/css/style.css">
+<script>try{var t=JSON.parse(localStorage.getItem("sd.theme"));if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+</head>
+<body data-page="quiz">
+<main><div class="page-grid"><nav class="toc"></nav><article class="content">
+
+<h1>Question bank</h1>
+<p class="lead">Scenario questions, estimation problems with new numbers every time, and open "explain it" questions like an interviewer would ask. Every one has a worked answer. Your hit rate per question is saved in this browser.</p>
+
+<div class="panel">
+  <div class="panel-head"><h4>Topics</h4><span class="spacer"></span>
+    <button class="btn secondary" id="qz-all">All</button><button class="btn secondary" id="qz-none">None</button></div>
+  <div class="toggle-row" id="topics"></div>
+  <div class="controls" style="margin:0">
+    <label>Type<select id="qz-kind"><option value="">All types</option><option value="num">Numeric</option><option value="mcq">Multiple choice</option><option value="open">Open (self-marked)</option></select></label>
+    <label>Order<select id="qz-order"><option value="weak">Weakest first</option><option value="random">Random</option></select></label>
+  </div>
+</div>
+
+<h2>Practice</h2>
+<div class="stat-strip" id="qz-session"></div>
+<div id="qz-area"></div>
+<p class="fc-keys"><kbd>Enter</kbd> check / next · <kbd>A</kbd>–<kbd>D</kbd> pick a choice · <kbd>N</kbd> new numbers · <kbd>←</kbd> previous question</p>
+
+<div class="callout tip"><span class="label">Answer format</span> Numeric answers: plain numbers (<code>0.99</code>, <code>3e8</code>) in the unit shown. Estimates are accepted within 10%, because that is all an interview needs.</div>
+
+<h2>Your stats</h2>
+<div class="panel"><div class="topic-bars" id="qz-stats"></div></div>
+<p><button class="btn bad" id="qz-reset">Reset question stats</button></p>
+
+</article></div></main>
+<script src="assets/js/core.js"></script>
+<script src="assets/js/data/questions.js"></script>
+<script src="assets/js/quiz.js"></script>
+</body>
+</html>

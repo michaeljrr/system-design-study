@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Metrics &amp; monitoring system · System Design</title>
+<link rel="stylesheet" href="assets/css/style.css">
+<script>try{var t=JSON.parse(localStorage.getItem("sd.theme"));if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+</head>
+<body data-page="metrics">
+<main><div class="page-grid"><nav class="toc"></nav><article class="content">
+
+<h1>Metrics &amp; monitoring system</h1>
+<p class="lead">Collect numbers from thousands of servers, draw charts and wake somebody up when things go wrong. (Datadog, Prometheus.) Extremely many writes, few reads, and it must work precisely when everything else is failing.</p>
+<div class="meta-row" data-progress></div>
+
+<h2 id="1-requirements">1. Requirements</h2>
+<p><b>Features:</b> collect metrics, query and chart them, alert rules, notifications. <i>Left out:</i> logs and traces.</p>
+<p><b>Qualities:</b> new data visible in ~10 s, alerts within 1 minute, losing single points is fine, <b>more available than the systems it watches</b>.</p>
+
+<h2 id="2-numbers">2. Numbers</h2>
+<p>10,000 servers × 100 metrics ÷ 10 s = <b>100,000 points/s</b> ≈ 9 billion a day. Uncompressed 16 bytes → 140 GB a day. Compressed ~1.4 bytes → <b>about 12 GB a day</b>.</p>
+
+<h2 id="3-data-model">3. Data model</h2>
+<pre><code>
+http_requests_total {service="checkout", region="sg", status="500"}   (time, value) (time, value) …
+└ metric name        └ labels: each combination is its own series
+</code></pre>
+<p><b>Number of series = product of all label values.</b> 50 services × 5 regions × 10 status codes = 2,500: fine. Plus <code>user_id</code>: catastrophe.</p>
+<div class="table-wrap"><table>
+<tr><th>Type</th><th>Example</th><th>Query</th></tr>
+<tr><td>Counter</td><td>Requests so far</td><td>Increase per second (<code>rate</code>)</td></tr>
+<tr><td>Gauge</td><td>Memory now</td><td>Value, average</td></tr>
+<tr><td>Histogram</td><td>Latency in buckets</td><td>Percentiles, can be combined over servers</td></tr>
+</table></div>
+<div class="callout warn"><span class="label">A favourite trap</span>You <b>cannot average percentiles</b>. The p99 of 10 servers is not the average of their p99s. Add up the histogram buckets and compute the percentile from that.</div>
+
+<h2 id="4-design">4. Design</h2>
+<div class="anim" id="anim-metrics-design" data-anim="metrics-design"></div>
+
+<h2 id="5-deep-dives">5. Deep dives</h2>
+<h3 class="toc-item" id="push-or-pull">Push or pull</h3>
+<div class="table-wrap"><table>
+<tr><th></th><th>Pull (Prometheus)</th><th>Push (Datadog, StatsD)</th></tr>
+<tr><td>A dead server</td><td>Noticed at once</td><td>Silence: is it dead or just quiet?</td></tr>
+<tr><td>Short-lived jobs, firewalls</td><td>Difficult</td><td>Easy</td></tr>
+<tr><td>Overload</td><td>The collector sets the pace</td><td>Servers can flood it</td></tr>
+</table></div>
+<h3 class="toc-item" id="why-a-time-series-database">Why a time-series database?</h3>
+<p>Newest block in memory, written out every ~2 hours, never changed. Time as difference of differences, values by XOR with the previous one. An inverted index finds series by label. Old data is deleted by dropping whole files.</p>
+<h3 class="toc-item" id="good-alerts">Good alerts</h3>
+<p>On symptoms (error rate, latency) rather than causes (CPU). "For 5 minutes" against blips. Group by service, suppress follow-up alerts ("the DB is down" explains 40 others). Fast + slow <b>burn rate</b> of the error budget.</p>
+
+<h2 id="6-edge-cases">6. Edge cases</h2>
+<div class="table-wrap"><table>
+<tr><th>What if…</th><th>Answer</th></tr>
+<tr><td>a label has millions of values?</td><td>Limit per metric. Drop and report.</td></tr>
+<tr><td>the monitoring itself fails?</td><td>Dead man's switch from another system in another region.</td></tr>
+<tr><td>a flood of alerts?</td><td>Group, suppress, limit. One page per incident.</td></tr>
+<tr><td>a counter goes back to 0 (restart)?</td><td><code>rate</code> recognises a decrease as a reset.</td></tr>
+<tr><td>data arrives late?</td><td>Accept a window of some minutes, otherwise drop.</td></tr>
+<tr><td>no data at all?</td><td>That is an alert too ("absent").</td></tr>
+<tr><td>someone queries a full year at 10 s detail?</td><td>Use downsampled data automatically, limit the cost of a query.</td></tr>
+<tr><td>an outage increases traffic to dashboards?</td><td>Cache queries, separate the alert path from the dashboard path.</td></tr>
+</table></div>
+
+<h2 id="7-follow-up-questions">7. Follow-up questions</h2>
+<details class="sol"><summary>How would you design a logging system?</summary>
+<p>Similar path (agent → Kafka → store), but 100 × more data. Store compressed in an object store, index only a few labels (Loki) or everything (Elasticsearch: quick but expensive). Hot for 7 days, then cold. Sample harmless lines and keep all errors.</p>
+</details>
+<details class="sol"><summary>And tracing?</summary>
+<p>Every request gets a trace ID, every step a span with start and duration. All are collected, but only some kept: decide <i>after</i> the end (<b>tail sampling</b>), so that you keep the slow and failed ones.</p>
+</details>
+
+<h2 id="in-one-minute">In one minute</h2>
+<div class="callout exam"><span class="label">Summary</span>Agents → collectors → queue → time-series DB with compression and downsampling; alerts on a separate path; watched from outside. Hardest points: cardinality, alert quality, own availability.</div>
+
+</article></div></main>
+<script src="assets/js/core.js"></script>
+<script src="assets/js/anim.js"></script>
+<script src="assets/js/anims/cases2.js"></script>
+<script>NCA.mount()</script>
+</body>
+</html>

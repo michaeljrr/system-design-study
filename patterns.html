@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The 8 reusable patterns · System Design</title>
+<link rel="stylesheet" href="assets/css/style.css">
+<script>try{var t=JSON.parse(localStorage.getItem("sd.theme"));if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+</head>
+<body data-page="patterns">
+<main><div class="page-grid"><nav class="toc"></nav><article class="content">
+
+<h1>The 8 reusable patterns</h1>
+<p class="lead">Hundreds of interview questions are built from the same eight patterns. Learn to spot the pattern, and half of the design is already done. For each: how to recognise it, the standard solution, how it grows, and its traps.</p>
+<div class="meta-row" data-progress></div>
+
+<h2 id="1-scaling-reads">1. Scaling reads</h2>
+<p><b>Signal:</b> many more reads than writes, "millions view the same thing".</p>
+<p><b>Steps:</b> index → cache → replicas → CDN → precompute the result.</p>
+<p><b>Traps:</b> stale data, hot key, cache failure. → <a href="caching.html">Caching</a></p>
+<p><b>Used in:</b> <a href="url-shortener.html">URL shortener</a>, <a href="news-feed.html">news feed</a>, product pages.</p>
+
+<h2 id="2-scaling-writes">2. Scaling writes</h2>
+<p><b>Signal:</b> sensor data, clicks, location updates, "100,000 events per second".</p>
+<p><b>Steps:</b> batch → queue in front → store that likes appending (LSM) → shard → aggregate before storing.</p>
+<p><b>Traps:</b> hot partition; a burst outlasts the queue; reads now need all shards. → <a href="sharding.html">Sharding</a></p>
+<p><b>Used in:</b> <a href="metrics.html">metrics</a>, <a href="ad-clicks.html">ad clicks</a>, <a href="ride-hailing.html">ride hailing</a>.</p>
+
+<h2 id="3-contention-many-want-the-same-thing">3. Contention: many want the same thing</h2>
+<p><b>Signal:</b> last seat, last item, auction, one account.</p>
+<p><b>Steps:</b> conditional update → optimistic lock → row lock → hold with expiry → one queue per item.</p>
+<p><b>Traps:</b> double booking, deadlock, abandoned holds, bots. → <a href="transactions.html">Transactions</a></p>
+<p><b>Used in:</b> <a href="ticketing.html">ticketing</a>, flash sale, auctions.</p>
+
+<h2 id="4-real-time-updates">4. Real-time updates</h2>
+<p><b>Signal:</b> chat, live score, "see it immediately".</p>
+<p><b>Steps:</b> polling → SSE → WebSocket; behind it pub/sub or a registry to find the right server.</p>
+<p><b>Traps:</b> missed messages while offline, reconnect storms, order. → <a href="apis.html#real-time-updates">APIs</a></p>
+<p><b>Used in:</b> <a href="chat.html">chat</a>, <a href="collab-editor.html">collab editor</a>, live comments.</p>
+
+<h2 id="5-long-running-work">5. Long-running work</h2>
+<p><b>Signal:</b> transcoding, exports, sending a million emails.</p>
+<p><b>Steps:</b> accept (202) → queue → workers → store status → notify.</p>
+<p><b>Traps:</b> runs twice, dies halfway, poison message, long jobs block short ones. → <a href="messaging.html">Messaging</a></p>
+<p><b>Used in:</b> <a href="video.html">video</a>, <a href="job-scheduler.html">job scheduler</a>, <a href="notifications.html">notifications</a>.</p>
+
+<h2 id="6-workflows-with-several-steps">6. Workflows with several steps</h2>
+<p><b>Signal:</b> order → pay → ship; several services; "what if step 3 fails?"</p>
+<p><b>Steps:</b> state machine in the DB → outbox events → saga → workflow engine (Temporal, Step Functions).</p>
+<p><b>Traps:</b> unknown result after a timeout, failed compensation, non-idempotent steps. → <a href="transactions.html#saga">Sagas</a></p>
+<p><b>Used in:</b> <a href="payments.html">payments</a>, food delivery, travel booking.</p>
+
+<h2 id="7-large-files">7. Large files</h2>
+<p><b>Signal:</b> photos, video, backups.</p>
+<p><b>Steps:</b> presigned upload in parts → object store → event → processing → CDN. Only metadata in the database.</p>
+<p><b>Traps:</b> abandoned uploads, metadata without a file, access rights on links. → <a href="architecture.html#files-object-storage">Object storage</a></p>
+<p><b>Used in:</b> <a href="video.html">video</a>, <a href="file-sync.html">file sync</a>, chat attachments.</p>
+
+<h2 id="8-fan-out-one-event-many-receivers">8. Fan-out: one event, many receivers</h2>
+<p><b>Signal:</b> followers, group messages, notifications.</p>
+<p><b>Steps:</b> pull (compute on read) → push (precompute on write) → hybrid.</p>
+<p><b>Traps:</b> celebrities, inactive users, deletes and privacy changes after the push.</p>
+<p><b>Used in:</b> <a href="news-feed.html">news feed</a>, <a href="notifications.html">notifications</a>, <a href="chat.html">chat</a>.</p>
+
+<h2 id="which-patterns-are-in-which-question">Which patterns are in which question?</h2>
+<div class="table-wrap"><table>
+<tr><th>Question</th><th>Patterns</th></tr>
+<tr><td>Instagram</td><td>reads, large files, fan-out</td></tr>
+<tr><td>Uber</td><td>writes, contention, real-time, workflow</td></tr>
+<tr><td>Ticketmaster</td><td>contention, reads (seat map), workflow</td></tr>
+<tr><td>WhatsApp</td><td>real-time, writes, fan-out</td></tr>
+<tr><td>YouTube</td><td>large files, long-running, reads</td></tr>
+<tr><td>Food delivery</td><td>workflow, writes (location), real-time</td></tr>
+<tr><td>Google Docs</td><td>real-time, contention</td></tr>
+<tr><td>Online judge</td><td>long-running, contention at contest start</td></tr>
+<tr><td>Live comments</td><td>real-time, fan-out</td></tr>
+<tr><td>Stock trading</td><td>contention, real-time, writes</td></tr>
+</table></div>
+<div class="callout tip"><span class="label">Exercise</span>Take any app on your phone. Name its patterns, its hardest problem and its hot key in two minutes. Ten of these are worth more than reading another case study.</div>
+
+</article></div></main>
+<script src="assets/js/core.js"></script>
+</body>
+</html>

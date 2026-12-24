@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Collaborative editor (Google Docs) · System Design</title>
+<link rel="stylesheet" href="assets/css/style.css">
+<script>try{var t=JSON.parse(localStorage.getItem("sd.theme"));if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+</head>
+<body data-page="collab-editor">
+<main><div class="page-grid"><nav class="toc"></nav><article class="content">
+
+<h1>Collaborative editor (Google Docs)</h1>
+<p class="lead">Several people type in the same document and everyone sees the same thing. The core question: how do edits made at the same time become <b>one</b> result?</p>
+<div class="meta-row" data-progress></div>
+
+<h2 id="1-requirements">1. Requirements</h2>
+<p><b>Features:</b> edit together live, see other people's cursors, history, offline for a short time. <i>Left out:</i> comments, formatting details.</p>
+<p><b>Qualities:</b> own keystroke appears instantly, others' in under ~200 ms, <b>all copies end up identical</b>, nothing gets lost. Up to ~100 editors per document.</p>
+
+<h2 id="2-numbers">2. Numbers</h2>
+<p>10M documents open at the same time × 2 people = 20M WebSockets → ~200 gateways. Edits: 5M people typing × 2/s (bundled) = 10M/s over <i>all</i> documents, but at most a few hundred per second per document. <b>Conclusion:</b> documents are independent, so sharding by document is perfect.</p>
+
+<h2 id="3-why-not-simply">3. Why not simply…</h2>
+<div class="table-wrap"><table>
+<tr><th>Idea</th><th>Problem</th></tr>
+<tr><td>Lock the document</td><td>Only one person can write</td></tr>
+<tr><td>Last write wins (whole text)</td><td>Others' work disappears</td></tr>
+<tr><td>Lock per paragraph</td><td>Annoying, and unclear when splitting paragraphs</td></tr>
+<tr><td><b>Send operations</b> ("insert X at 5")</td><td>Positions shift: they must be transformed</td></tr>
+</table></div>
+
+<h2 id="4-merging-edits">4. Merging edits</h2>
+<div class="anim" id="anim-ot" data-anim="ot"></div>
+<div class="table-wrap"><table>
+<tr><th></th><th>OT</th><th>CRDT</th></tr>
+<tr><td>Idea</td><td>Shift positions</td><td>Every character has a fixed ID</td></tr>
+<tr><td>Needs a server that decides the order</td><td>Yes (in practice)</td><td>No</td></tr>
+<tr><td>Offline for long, peer to peer</td><td>Difficult</td><td>Good</td></tr>
+<tr><td>Memory</td><td>Small</td><td>Larger, deleted characters leave traces</td></tr>
+<tr><td>Seen in</td><td>Google Docs</td><td>Yjs, Automerge; Figma uses a related simplified approach</td></tr>
+</table></div>
+<p><b>Recommendation:</b> central server anyway → OT, or a ready CRDT library (Yjs) if offline matters. Do not write it yourself.</p>
+
+<h2 id="5-design">5. Design</h2>
+<div class="anim" id="anim-docs-design" data-anim="docs-design"></div>
+
+<h2 id="6-deep-dives">6. Deep dives</h2>
+<h3 class="toc-item" id="on-the-client">On the client</h3>
+<p>Apply your own edit at once. Send <b>one</b> package at a time and collect further edits until the confirmation arrives. Transform incoming edits against your own unconfirmed ones.</p>
+<h3 class="toc-item" id="storing">Storing</h3>
+<p>Log of all edits (source of truth) + regular snapshots. History and "restore version" come almost for free. Old edits can be combined.</p>
+<h3 class="toc-item" id="cursors">Cursors</h3>
+<p>Only broadcast through memory, throttled to ~10 to 20 per second. Positions are transformed like edits.</p>
+
+<h2 id="7-edge-cases">7. Edge cases</h2>
+<div class="table-wrap"><table>
+<tr><th>What if…</th><th>Answer</th></tr>
+<tr><td>the document server dies?</td><td>Lease expires, another one loads snapshot + log. Clients resend what is unconfirmed; its ID removes duplicates.</td></tr>
+<tr><td>two servers think they own the document?</td><td>Fencing token on writing to the log, or a condition "revision = 18".</td></tr>
+<tr><td>someone was offline for 2 hours?</td><td>Transform their edits against everything since. If very far apart: show a comparison.</td></tr>
+<tr><td>5,000 people open it (all-hands)?</td><td>First 100 can edit, the others only read, through a separate fan-out path.</td></tr>
+<tr><td>rights are withdrawn while someone is editing?</td><td>The server checks each edit against current rights and closes the connection.</td></tr>
+<tr><td>undo?</td><td>Undo <i>my</i> last edit, not the last one overall: its inverse is transformed.</td></tr>
+<tr><td>a huge document?</td><td>Load in sections.</td></tr>
+<tr><td>two people delete the same word?</td><td>The second deletion has no effect.</td></tr>
+</table></div>
+
+<h2 id="8-follow-up-questions">8. Follow-up questions</h2>
+<details class="sol"><summary>How is Figma or a whiteboard different?</summary>
+<p>Objects with properties instead of text. Last write wins <b>per property</b> is enough: one moves the box, the other colours it, and both survive. The order of children uses fractional positions (between 1 and 2 → 1.5).</p>
+</details>
+<details class="sol"><summary>Could you do it without WebSockets?</summary>
+<p>SSE for receiving and POST for sending would work. WebSocket is easier here, since both directions are busy.</p>
+</details>
+
+<h2 id="in-one-minute">In one minute</h2>
+<div class="callout exam"><span class="label">Summary</span>One owner server per document, edits with revision numbers, OT or CRDT, append-only log + snapshots, own edits shown at once. Hardest points: merging, failover of the owner, offline.</div>
+
+</article></div></main>
+<script src="assets/js/core.js"></script>
+<script src="assets/js/anim.js"></script>
+<script src="assets/js/anims/cases2.js"></script>
+<script>NCA.mount()</script>
+</body>
+</html>

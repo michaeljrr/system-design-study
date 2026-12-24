@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Transactions &amp; concurrency · System Design</title>
+<link rel="stylesheet" href="assets/css/style.css">
+<script>try{var t=JSON.parse(localStorage.getItem("sd.theme"));if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+</head>
+<body data-page="transactions">
+<main><div class="page-grid"><nav class="toc"></nav><article class="content">
+
+<h1>Transactions &amp; concurrency</h1>
+<p class="lead">What happens when two things occur at the same time, or a machine dies in the middle? This is the most common deep dive for bookings, payments and stock.</p>
+<div class="meta-row" data-progress></div>
+
+<h2 id="acid-in-plain-words">ACID in plain words</h2>
+<div class="table-wrap"><table>
+<tr><th></th><th>Means</th><th>Provided by</th></tr>
+<tr><td><b>Atomicity</b></td><td>All of it or none</td><td>Undo log / write-ahead log</td></tr>
+<tr><td><b>Consistency</b></td><td>Your rules (constraints) hold afterwards</td><td>You + the database</td></tr>
+<tr><td><b>Isolation</b></td><td>Parallel transactions do not disturb each other</td><td>Locks, MVCC</td></tr>
+<tr><td><b>Durability</b></td><td>Once confirmed, it survives a crash</td><td>Log flushed to disk, replicas</td></tr>
+</table></div>
+<p>Note: the C in ACID is <i>not</i> the C in CAP. ACID: your rules hold. CAP: every reader sees the latest write.</p>
+
+<h2 id="the-classic-bug">The classic bug</h2>
+<div class="anim" id="anim-lost-update" data-anim="lost-update"></div>
+
+<h2 id="isolation-levels">Isolation levels</h2>
+<div class="table-wrap"><table>
+<tr><th>Anomaly</th><th>Example</th><th>Stopped from level</th></tr>
+<tr><td><b>Dirty read</b></td><td>You see data that is later rolled back</td><td>Read committed</td></tr>
+<tr><td><b>Non-repeatable read</b></td><td>The same row differs when read twice</td><td>Repeatable read</td></tr>
+<tr><td><b>Phantom</b></td><td>The same query suddenly finds an extra row</td><td>Serializable (many databases already at repeatable read)</td></tr>
+<tr><td><b>Lost update</b></td><td>Two read-change-write cycles, one is lost</td><td>Atomic update, lock, or serializable</td></tr>
+<tr><td><b>Write skew</b></td><td>Two doctors on call both sign off, each seeing the other still there</td><td>Serializable only</td></tr>
+</table></div>
+<p>Defaults: PostgreSQL uses <i>read committed</i>, MySQL InnoDB <i>repeatable read</i>. <b>So lost updates are possible by default.</b></p>
+<p><b>MVCC</b> (multi-version concurrency control): the database keeps several versions of a row. Readers see a snapshot, so <i>readers do not block writers</i>. Cost: old versions must be cleaned up (vacuum), and one forgotten long transaction stops that cleanup.</p>
+
+<h2 id="four-ways-to-protect-a-row">Four ways to protect a row</h2>
+<h3 class="toc-item" id="1-atomic-statement">1. Atomic statement</h3>
+<pre><code>
+UPDATE stock SET qty = qty - 1 WHERE item = 7 AND qty &gt;= 1;   -- 1 row changed = success, 0 = sold out
+</code></pre>
+<p>The best answer whenever it fits. No read before, no lock in your code.</p>
+<h3 class="toc-item" id="2-pessimistic-lock">2. Pessimistic lock</h3>
+<pre><code>
+BEGIN; SELECT * FROM seats WHERE id = 7 FOR UPDATE;  -- others wait here
+UPDATE seats SET owner = 5 WHERE id = 7; COMMIT;
+</code></pre>
+<p>Good when conflicts are common and the work is short. <b>Never</b> hold it while calling another service or waiting for a user.</p>
+<h3 class="toc-item" id="3-optimistic-lock">3. Optimistic lock</h3>
+<div class="anim" id="anim-optimistic" data-anim="optimistic"></div>
+<h3 class="toc-item" id="4-unique-constraint">4. Unique constraint</h3>
+<p>Let the database decide: <code>UNIQUE(seat_id, show_id)</code>. The second insert fails. Simple and impossible to forget.</p>
+<div class="callout tip"><span class="label">Deadlock</span>Two transactions each hold what the other needs. The database kills one. Prevent it by always locking in the <b>same order</b> (e.g. by ascending ID), keep transactions short, and retry the victim.</div>
+
+<h2 id="transactions-over-several-systems">Transactions over several systems</h2>
+<h3 class="toc-item" id="two-phase-commit">Two-phase commit</h3>
+<div class="anim" id="anim-two-phase-commit" data-anim="two-phase-commit"></div>
+<h3 class="toc-item" id="saga">Saga</h3>
+<div class="anim" id="anim-saga" data-anim="saga"></div>
+<div class="table-wrap"><table>
+<tr><th></th><th>2PC</th><th>Saga</th></tr>
+<tr><td>Result</td><td>Really atomic</td><td>Eventually consistent</td></tr>
+<tr><td>Locks</td><td>Held for the whole time</td><td>Only per step</td></tr>
+<tr><td>If something hangs</td><td>Everyone waits</td><td>Compensate and go on</td></tr>
+<tr><td>Use</td><td>Inside one distributed database</td><td>Between services</td></tr>
+</table></div>
+<p>Two styles of saga: <b>orchestration</b> (one coordinator tells each service what to do; easier to follow and debug) and <b>choreography</b> (services react to each other's events; loosely coupled, hard to see the whole).</p>
+<p><b>Order the steps cleverly:</b> do what can fail and is easy to undo first, and what cannot be undone (sending an email, shipping) last.</p>
+<h3 class="toc-item" id="outbox">Outbox</h3>
+<div class="anim" id="anim-outbox" data-anim="outbox"></div>
+
+<h2 id="interview-questions">Interview questions</h2>
+<details class="sol"><summary>10,000 people buy the same item at once. One row, constant updates. What now?</summary>
+<p>The row is a hot spot: updates run one after another, perhaps 500 to 1,000 per second. Options: (1) reserve in Redis with an atomic <code>DECR</code> and write to the DB afterwards, (2) split the stock into 10 rows of 100 pieces each and pick one at random, (3) put requests in a queue per item and process them in batches, (4) a waiting room, so that they never arrive together.</p>
+</details>
+<details class="sol"><summary>Can I use a Redis lock to protect a payment?</summary>
+<p>Not as the only protection. The holder can pause (garbage collection) longer than the TTL, and a second holder starts. Use it to avoid duplicate work, and let the database guarantee correctness with a unique key, a conditional update or a fencing token.</p>
+</details>
+<details class="sol"><summary>What is write skew, and how do you prevent it?</summary>
+<p>Two transactions read the same data, make a decision, and write <i>different</i> rows, so no row-level conflict is seen. Example: a meeting room with overlapping bookings. Prevent it with serializable isolation, by locking a common parent row (the room), or an exclusion constraint on the time range.</p>
+</details>
+<details class="sol"><summary>The compensation step itself fails. And now?</summary>
+<p>Retry it with backoff until it succeeds: that is why it must be idempotent. After many failures put it in a dead-letter queue and alert a human. The saga's state is stored, so nothing is forgotten.</p>
+</details>
+
+</article></div></main>
+<script src="assets/js/core.js"></script>
+<script src="assets/js/anim.js"></script>
+<script src="assets/js/anims/data1.js"></script>
+<script>NCA.mount()</script>
+</body>
+</html>

@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ride hailing &amp; nearby search (Uber / Yelp) · System Design</title>
+<link rel="stylesheet" href="assets/css/style.css">
+<script>try{var t=JSON.parse(localStorage.getItem("sd.theme"));if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+</head>
+<body data-page="ride-hailing">
+<main><div class="page-grid"><nav class="toc"></nav><article class="content">
+
+<h1>Ride hailing &amp; nearby search (Uber / Yelp)</h1>
+<p class="lead">Bring riders and nearby drivers together. Two very different kinds of data: positions (huge, unimportant one by one) and trips (few, must be right). The search part also answers "design Yelp" and "design a dating app".</p>
+<div class="meta-row" data-progress></div>
+
+<h2 id="1-requirements">1. Requirements</h2>
+<p><b>Features:</b> estimate the price, request a ride, match with a nearby driver, follow live, finish the trip. <i>Left out:</i> ratings, driver payout.</p>
+<p><b>Qualities:</b> match within ~30 s, a driver never gets two trips, positions a few seconds old are fine, peaks at concerts and in rain. 10M trips a day, 1M drivers online.</p>
+
+<h2 id="2-numbers">2. Numbers</h2>
+<p>Positions: 1M ÷ 4 s = <b>250,000 writes/s</b>. Trips: 10M a day ≈ 120/s, tiny. Memory: 1M × 100 bytes = 100 MB. <b>Conclusion:</b> positions in memory, trips in a normal database.</p>
+
+<h2 id="3-api-and-data">3. API and data</h2>
+<pre><code>
+POST /v1/fares    {from, to}               → {fare_id, price, eta}     valid for a few minutes
+POST /v1/rides    {fare_id}                → {ride_id}
+PATCH /v1/rides/{id}  {action: accept | arrive | start | finish}
+WebSocket         driver → position; server → offers, rider ← position of the car
+
+rides: ride_id | rider | driver | status | price | version
+       REQUESTED → MATCHING → ACCEPTED → ARRIVED → IN_PROGRESS → COMPLETED | CANCELLED
+</code></pre>
+<p><b>Price only from the server</b> (<code>fare_id</code>), otherwise the client could send its own.</p>
+
+<h2 id="4-finding-what-is-near">4. Finding what is near</h2>
+<div class="anim" id="anim-geohash" data-anim="geohash"></div>
+<div class="table-wrap"><table>
+<tr><th></th><th>Drivers (moving)</th><th>Restaurants (Yelp)</th></tr>
+<tr><td>Changes</td><td>Constantly</td><td>Rarely</td></tr>
+<tr><td>Store</td><td>Memory (Redis GEO, H3 cells)</td><td>PostGIS or Elasticsearch, cached</td></tr>
+<tr><td>Structure</td><td>Fixed cells: cheap to update</td><td>Quadtree or R-tree adapts to density</td></tr>
+<tr><td>Extra filters</td><td>Free, car type</td><td>Open now, cuisine, rating</td></tr>
+</table></div>
+
+<h2 id="5-design">5. Design</h2>
+<div class="anim" id="anim-ride-design" data-anim="ride-design"></div>
+
+<h2 id="6-deep-dives">6. Deep dives</h2>
+<h3 class="toc-item" id="no-double-booking-of-drivers">No double booking of drivers</h3>
+<p>Two levels: a <b>lock with TTL</b> in Redis (fast, avoids double offers), and a <b>conditional update</b> in the database as the real guarantee: <code>UPDATE drivers SET ride=9 WHERE id=7 AND ride IS NULL</code>.</p>
+<h3 class="toc-item" id="better-matching">Better matching</h3>
+<p>"Nearest car for each request" is greedy. Collecting requests for 2 to 5 s and assigning them <i>together</i> reduces the total waiting time.</p>
+<h3 class="toc-item" id="sharding">Sharding</h3>
+<p>By city or region: trips stay within a city. Different peaks and rules, and an outage hits only one city. At borders, also ask the neighbouring region.</p>
+<h3 class="toc-item" id="price-at-high-demand">Price at high demand</h3>
+<p>Per cell: demand ÷ supply in the last few minutes from a stream job. Smoothed over neighbouring cells and time, otherwise prices jump from street to street.</p>
+<h3 class="toc-item" id="fewer-position-updates">Fewer position updates</h3>
+<p>Send according to speed: standing still every 30 s, moving every 4 s. Smooth GPS errors by map matching.</p>
+
+<h2 id="7-edge-cases">7. Edge cases</h2>
+<div class="table-wrap"><table>
+<tr><th>What if…</th><th>Answer</th></tr>
+<tr><td>the driver accepts at the moment when the offer expires?</td><td>A conditional update decides. The late one gets "no longer available".</td></tr>
+<tr><td>nobody is near?</td><td>Widen the ring step by step, after 2 minutes tell the user honestly.</td></tr>
+<tr><td>the driver loses the network during the trip?</td><td>The app stores positions and sends them later. The trip state is on the server.</td></tr>
+<tr><td>the rider taps twice?</td><td>Idempotency key, and at most one active ride per rider (unique constraint).</td></tr>
+<tr><td>both cancel at the same time?</td><td>State machine with a version: the first transition wins.</td></tr>
+<tr><td>a stadium empties?</td><td>Hot cell: smaller cells, batch matching, pick-up zones.</td></tr>
+<tr><td>GPS jumps (tunnel, skyscrapers)?</td><td>Ignore impossible speeds, estimate from the last direction.</td></tr>
+<tr><td>the location service is lost?</td><td>Memory fills again within seconds from the running updates. No backup needed.</td></tr>
+</table></div>
+
+<h2 id="8-follow-up-questions">8. Follow-up questions</h2>
+<details class="sol"><summary>How do you calculate the arrival time?</summary>
+<p>Road network as a graph with precomputed shortcuts (contraction hierarchies), travel times per segment from live traffic, corrected by an ML model. Precise calculation only for the best ~10 candidates by straight line.</p>
+</details>
+<details class="sol"><summary>How does the rider see the moving car?</summary>
+<p>The driver's updates are published on a channel for this ride. The rider's WebSocket gateway subscribes to it. The app animates between two points, so one every 4 s looks smooth.</p>
+</details>
+
+<h2 id="in-one-minute">In one minute</h2>
+<div class="callout exam"><span class="label">Summary</span>In-memory geo index for positions, matching service with lock and offer timeout, trips as a state machine in a transactional DB, sharded by city. Hardest points: 250k writes/s, double assignment, hot cells.</div>
+
+</article></div></main>
+<script src="assets/js/core.js"></script>
+<script src="assets/js/anim.js"></script>
+<script src="assets/js/anims/cases2.js"></script>
+<script src="assets/js/anims/scale.js"></script>
+<script>NCA.mount()</script>
+</body>
+</html>

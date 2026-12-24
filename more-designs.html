@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>15 more designs, condensed · System Design</title>
+<link rel="stylesheet" href="assets/css/style.css">
+<script>try{var t=JSON.parse(localStorage.getItem("sd.theme"));if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+</head>
+<body data-page="more-designs">
+<main><div class="page-grid"><nav class="toc"></nav><article class="content">
+
+<h1>15 more designs, condensed</h1>
+<p class="lead">Fifteen further popular questions, each with its <b>core idea</b>, the main parts, and the edge cases that decide the round. First try for five minutes yourself, then open the answer.</p>
+<div class="meta-row" data-progress></div>
+<div class="callout tip"><span class="label">How to use this page</span>For each, name the <a href="patterns.html">patterns</a> it contains. If you can do that, you can build the rest from the building blocks.</div>
+
+<h2 id="storage-and-infrastructure">Storage and infrastructure</h2>
+<details class="sol"><summary>1. Distributed cache (build your own Redis)</summary>
+<p><b>Core:</b> hash map + linked list for LRU in memory on each node, consistent hashing over the nodes.</p>
+<p><b>Parts:</b> client library or proxy that knows the ring · replica per shard for failover · TTL: delete on access, plus random sampling in the background · one thread per shard avoids locks.</p>
+<p><b>Edge cases:</b> hot key (copies, local cache) · failover loses the last writes (acceptable for a cache) · a big value blocks the others · adding nodes causes misses (virtual nodes, warm up) · memory fragmentation (slab allocator).</p>
+</details>
+<details class="sol"><summary>2. Message queue / Kafka</summary>
+<p><b>Core:</b> partition = append-only file. Sequential disk access is very fast, and the operating system's page cache does the rest.</p>
+<p><b>Parts:</b> brokers · partitions with a leader and followers · only replicas that keep up (ISR) may become leader · consumers store their own offset · metadata through consensus (KRaft).</p>
+<p><b>Edge cases:</b> leader dies (acks=all + min ISR 2) · slow consumer (its problem, not the broker's) · hot partition · producer repeats (sequence number per producer) · retention deletes unread data: alert on lag.</p>
+</details>
+<details class="sol"><summary>3. Object store (S3)</summary>
+<p><b>Core:</b> separate <b>metadata</b> (key → where) and <b>data</b> (immutable pieces in large files).</p>
+<p><b>Parts:</b> API → metadata DB (sharded by bucket + key) → placement service → storage nodes · small objects packed into large files · erasure coding across zones · checksums, constantly verified in the background (bit rot).</p>
+<p><b>Edge cases:</b> write data first, then metadata · multipart uploads and cleaning up · listing by prefix needs sorted keys · deleting = marker first, space later · losing disks: rebuild faster than the next ones fail.</p>
+</details>
+<details class="sol"><summary>4. Distributed lock service</summary>
+<p><b>Core:</b> consensus group (3 or 5) + lease + fencing token.</p>
+<p><b>Parts:</b> sessions with heartbeats · lock belongs to a session · waiting clients watch only their predecessor (avoids a herd).</p>
+<p><b>Edge cases:</b> holder pauses → fencing · minority side of a split must not grant locks · too short leases under load · many short locks overload the consensus group.</p>
+</details>
+<details class="sol"><summary>5. CDN</summary>
+<p><b>Core:</b> cache servers at many places, users arrive by anycast or DNS at the nearest.</p>
+<p><b>Parts:</b> edge → regional shield → origin · consistent hashing inside a location · memory + SSD · invalidation by version or tag.</p>
+<p><b>Edge cases:</b> simultaneous misses are combined · large videos are cached in pieces (range requests) · a wrong cache key shows private data · origin dead: serve stale.</p>
+</details>
+
+<h2 id="social-and-media">Social and media</h2>
+<details class="sol"><summary>6. Live comments (a million viewers on one stream)</summary>
+<p><b>Core:</b> fan-out within a room. Not everybody needs every message.</p>
+<p><b>Parts:</b> comment → service (check, limit) → pub/sub per stream → gateways (SSE) → viewers. A gateway subscribes once per stream and distributes to all its viewers: two-stage fan-out.</p>
+<p><b>Edge cases:</b> 1,000 comments/s cannot be read by anyone: <b>sample</b> and bundle per 200 ms · late joiners get the last 50 from a cache · gateway fails: reconnect with the last ID · one stream spread over all gateways.</p>
+</details>
+<details class="sol"><summary>7. Dating app (Tinder)</summary>
+<p><b>Core:</b> nearby + filters + "never show again" + match when both like.</p>
+<p><b>Parts:</b> geo index with filters (Elasticsearch) precomputes a stack of ~200 profiles · swipes in a wide-column store by user (huge write volume) · already seen: Bloom filter per user.</p>
+<p><b>Edge cases:</b> both swipe right <b>at the same moment</b>, and neither sees the other: atomic operation on the <i>sorted pair</i> <code>(min, max)</code> · stale stack: filter again before showing · popular profiles get too many views: distribute.</p>
+</details>
+<details class="sol"><summary>8. Leaderboard for a game</summary>
+<p><b>Core:</b> Redis sorted set: <code>ZADD</code>, <code>ZREVRANGE 0 9</code>, <code>ZREVRANK</code>.</p>
+<p><b>Parts:</b> scores only from the game <b>server</b> (the client can lie) → DB as truth → Redis · one set per day, week, season with expiry.</p>
+<p><b>Edge cases:</b> equal scores: add the time as a decimal part · 500M players: shard by score range, approximate ranks · friends list: fetch and sort their scores · Redis lost: rebuild from the DB · season change at midnight: new key.</p>
+</details>
+<details class="sol"><summary>9. Shared photo album / Google Photos</summary>
+<p><b>Core:</b> large files + metadata + search by content.</p>
+<p><b>Parts:</b> presigned upload · thumbnails in 3 sizes · EXIF for time and place · ML: faces and objects → index · grouped by time.</p>
+<p><b>Edge cases:</b> duplicates by hash · wrong camera clocks · right to delete including faces · sharing: rights by album, signed links.</p>
+</details>
+
+<h2 id="commerce-and-finance">Commerce and finance</h2>
+<details class="sol"><summary>10. E-commerce (Amazon)</summary>
+<p><b>Core:</b> the catalogue is AP and cached, the checkout is CP.</p>
+<p><b>Parts:</b> products (document store + search index) · cart (key-value, merged after login) · stock with reservation · order as a <a href="transactions.html#saga">saga</a>: order → pay → stock → ship.</p>
+<p><b>Edge cases:</b> price changed in the cart: check and show · reserve stock at checkout, not when adding to the cart · out of stock after payment: refund or wait · guest cart + account cart: union · returns.</p>
+</details>
+<details class="sol"><summary>11. Online auction (eBay)</summary>
+<p><b>Core:</b> contention on one item: <code>UPDATE … SET price=:bid WHERE id=7 AND price &lt; :bid AND ends_at &gt; now()</code>.</p>
+<p><b>Parts:</b> all bids in an append-only table · current price on the item row · viewers through SSE · end of the auction by scheduler.</p>
+<p><b>Edge cases:</b> bids in the last second: extend by 2 min · <b>server time</b> decides · equal bids: first wins · very hot item: one queue per item · highest bidder does not pay: offer to the second.</p>
+</details>
+<details class="sol"><summary>12. Stock exchange / trading</summary>
+<p><b>Core:</b> one <b>single-threaded</b> matching engine per share, in memory: no locks, always the same result for the same input.</p>
+<p><b>Parts:</b> gateway → sequencer (gives every order a number, writes it to a log) → matching (order book: sorted by price, then time) → trades → market data by multicast.</p>
+<p><b>Edge cases:</b> failure: a second engine processes the same log and takes over at once · cancel and match at the same time: the sequence decides · fairness: same cable length for all · extreme movement: trading halt · microseconds: no garbage collection, no database in the path.</p>
+<p><b>For a broker app (Robinhood):</b> the challenge is instead sending orders to the exchange once, and price updates to millions (fan-out).</p>
+</details>
+<details class="sol"><summary>13. Food delivery (DoorDash)</summary>
+<p><b>Core:</b> workflow between three parties + location.</p>
+<p><b>Parts:</b> order as a state machine · restaurant confirms · courier matching like <a href="ride-hailing.html">Uber</a>, but timed to when the food is ready · tracking.</p>
+<p><b>Edge cases:</b> restaurant does not answer: cancel after N min and refund · courier drops out: reassign · one courier, several orders · lunch peak · dish sold out after payment: partial refund.</p>
+</details>
+
+<h2 id="tools">Tools</h2>
+<details class="sol"><summary>14. Online judge (LeetCode)</summary>
+<p><b>Core:</b> run foreign code <b>safely</b>, asynchronously.</p>
+<p><b>Parts:</b> submission → queue → worker starts an isolated container (no network, limits for CPU, memory, time, processes, read-only files) → compare with test cases → status via polling.</p>
+<p><b>Edge cases:</b> endless loop, fork bomb, huge output: hard limits · worker compromised: throw it away after each run, stronger isolation by microVM (gVisor, Firecracker) · contest start: scale beforehand, own queue · fluctuating times: measure CPU time, repeat borderline cases · leaderboard from a sorted set.</p>
+</details>
+<details class="sol"><summary>15. Search engine for posts</summary>
+<p><b>Core:</b> inverted index, sharded by document, filled by CDC.</p>
+<p><b>Parts:</b> post → Kafka → indexer → index (new posts in a small in-memory segment, old ones in large files) · query → all shards → top K → merge → rank again.</p>
+<p><b>Edge cases:</b> very common words (posting lists with millions): skip lists, cut early · new posts searchable within seconds · deleted and private ones filtered at the end · hot queries in the cache · index broken: rebuild next to it, then switch.</p>
+</details>
+
+<h2 id="quick-table-the-one-sentence">Quick table: the one sentence</h2>
+<div class="table-wrap"><table>
+<tr><th>Question</th><th>Say this early</th></tr>
+<tr><td>Pastebin</td><td>"URL shortener, but the text goes to the object store."</td></tr>
+<tr><td>Yelp</td><td>"Reads dominate and places hardly move: geo index plus cache."</td></tr>
+<tr><td>Spotify</td><td>"Like video, but small files and heavy caching on the device."</td></tr>
+<tr><td>Zoom</td><td>"UDP/WebRTC with a server that forwards streams (SFU), not mixes them."</td></tr>
+<tr><td>Gmail</td><td>"Partition by user, search index per user, spam filter in the receiving path."</td></tr>
+<tr><td>Calendar</td><td>"Store the rule of a repeating event, not a thousand single ones. Time zones!"</td></tr>
+<tr><td>Feature flags</td><td>"Clients keep all rules in memory; an outage must change nothing."</td></tr>
+<tr><td>Google Maps</td><td>"Prepared map tiles by CDN, routes through precomputed shortcuts."</td></tr>
+<tr><td>Typeahead</td><td>"Everything is precomputed. The request is only a lookup."</td></tr>
+<tr><td>Reddit</td><td>"Rank by a score that falls with time; precompute hot lists per subreddit."</td></tr>
+<tr><td>Splitwise</td><td>"A ledger per group, balances computed from it, integers in cents."</td></tr>
+<tr><td>Parking garage (system)</td><td>"Contention for spaces, like tickets, but small: one database."</td></tr>
+</table></div>
+
+</article></div></main>
+<script src="assets/js/core.js"></script>
+</body>
+</html>

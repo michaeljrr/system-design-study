@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rate limiter · System Design</title>
+<link rel="stylesheet" href="assets/css/style.css">
+<script>try{var t=JSON.parse(localStorage.getItem("sd.theme"));if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+</head>
+<body data-page="rate-limiter">
+<main><div class="page-grid"><nav class="toc"></nav><article class="content">
+
+<h1>Rate limiter</h1>
+<p class="lead">Limit how many requests a client may make. A small system with sharp questions: algorithms, atomicity, and what to do when the limiter itself fails.</p>
+<div class="meta-row" data-progress></div>
+
+<h2 id="1-requirements">1. Requirements</h2>
+<p><b>Features:</b> limit by user, API key or IP; different rules per endpoint and plan; answer <code>429</code> with a hint when to try again.</p>
+<p><b>Qualities:</b> adds under ~5 ms, correct over many servers, <b>must not take the product down</b> if it fails. A few percent of inaccuracy is fine.</p>
+
+<h2 id="2-numbers">2. Numbers</h2>
+<p>1 million requests/s, 100 million users a day. Per user about 50 bytes (tokens + time stamp) → <b>5 GB</b>: fits in memory. One Redis node handles ~100,000 operations/s → <b>10 to 20 shards</b>.</p>
+
+<h2 id="3-algorithms">3. Algorithms</h2>
+<div class="anim" id="anim-token-bucket" data-anim="token-bucket"></div>
+<div class="anim" id="anim-window-edge" data-anim="window-edge"></div>
+<div class="table-wrap"><table>
+<tr><th>Algorithm</th><th>Memory per user</th><th>Bursts</th><th>Exact?</th><th>Use</th></tr>
+<tr><td><b>Token bucket</b></td><td>2 numbers</td><td>Allowed up to the capacity</td><td>Yes</td><td><b>Default</b> (used by many public APIs)</td></tr>
+<tr><td>Leaky bucket</td><td>A queue or 2 numbers</td><td>Smoothed to a constant rate</td><td>Yes</td><td>When the system behind needs an even flow</td></tr>
+<tr><td>Fixed window</td><td>1 number</td><td>Double at the edge</td><td>No</td><td>Rough quotas ("per day")</td></tr>
+<tr><td>Sliding log</td><td>One entry per request</td><td>None</td><td>Yes</td><td>Small limits, e.g. 5 logins</td></tr>
+<tr><td>Sliding counter</td><td>2 numbers</td><td>Small</td><td>~</td><td>Good compromise</td></tr>
+</table></div>
+
+<h2 id="4-design">4. Design</h2>
+<div class="anim" id="anim-rate-design" data-anim="rate-design"></div>
+<p><b>Where to put it?</b> At the gateway: one place, before any expensive work. Additionally inside services for costly operations. In the client it is only politeness, not protection.</p>
+
+<h2 id="5-deep-dives">5. Deep dives</h2>
+<h3 class="toc-item" id="atomicity">Atomicity</h3>
+<p>Wrong: <code>GET tokens</code> → check → <code>SET tokens</code>. Two gateways read "1 left" at the same time and both allow. Right: one Lua script, executed by Redis as a single step:</p>
+<pre><code>
+tokens = min(capacity, tokens + (now - last) * rate)
+if tokens &gt;= 1 then tokens = tokens - 1; allow else reject
+save tokens, now; set expiry      -- idle users disappear by themselves
+</code></pre>
+<p>Use Redis' own clock (<code>TIME</code>), since the gateways' clocks differ.</p>
+<h3 class="toc-item" id="faster-less-traffic-to-redis">Faster: less traffic to Redis</h3>
+<p>Each gateway takes <b>10 tokens at once</b> and spends them locally. 10 × fewer calls, slightly less exact. Or count locally and synchronise every 100 ms.</p>
+<h3 class="toc-item" id="several-rules-together">Several rules together</h3>
+<p>"10 per second <b>and</b> 1,000 per hour": check all, and take a token only if <i>all</i> allow it, in one script.</p>
+
+<h2 id="6-edge-cases">6. Edge cases</h2>
+<div class="table-wrap"><table>
+<tr><th>What if…</th><th>Answer</th></tr>
+<tr><td>Redis is down?</td><td>Fail open with a local limit. Fail closed for login and payment.</td></tr>
+<tr><td>5,000 people share one office IP?</td><td>Limit by user after login. High limit per IP before.</td></tr>
+<tr><td>an attacker uses 100,000 IPs?</td><td>A user limit does not help: CDN/WAF, limits per account and globally, bot detection.</td></tr>
+<tr><td>one key is extremely hot?</td><td>Local token blocks. Clients that are far over the limit are blocked for some seconds in the gateway itself.</td></tr>
+<tr><td>everybody waits until the window resets?</td><td>Token bucket (no reset), or add jitter to <code>Retry-After</code>.</td></tr>
+<tr><td>requests cost different amounts?</td><td>A search takes 10 tokens, a read 1. For LLMs: count tokens.</td></tr>
+<tr><td>a rule changes?</td><td>Gateways reload the config every few seconds. Buckets are cut to the new capacity.</td></tr>
+<tr><td>multiple regions?</td><td>A limit per region (user's share), synchronised asynchronously. Exact global limits would cost an ocean round trip.</td></tr>
+</table></div>
+
+<h2 id="7-follow-up-questions">7. Follow-up questions</h2>
+<details class="sol"><summary>How do clients learn about their limit?</summary>
+<p>Headers on every answer: <code>X-RateLimit-Limit</code>, <code>-Remaining</code>, <code>-Reset</code>. On 429 also <code>Retry-After</code>. Good clients slow down before they hit the wall.</p>
+</details>
+<details class="sol"><summary>How do you introduce it without blocking real customers?</summary>
+<p>First only log what <i>would</i> have been blocked. Study the numbers, set limits above the 99.9th percentile of honest users, then turn it on for 1%, 10%, 100%.</p>
+</details>
+
+<h2 id="in-one-minute">In one minute</h2>
+<div class="callout exam"><span class="label">Summary</span>Token bucket per user in sharded Redis, atomic by Lua script, checked at the gateway, 429 with Retry-After, fail open with local limits. Hardest points: atomicity, hot keys, failure behaviour.</div>
+
+</article></div></main>
+<script src="assets/js/core.js"></script>
+<script src="assets/js/anim.js"></script>
+<script src="assets/js/anims/cases1.js"></script>
+<script>NCA.mount()</script>
+</body>
+</html>

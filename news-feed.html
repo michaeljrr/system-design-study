@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>News feed (Twitter / Instagram) · System Design</title>
+<link rel="stylesheet" href="assets/css/style.css">
+<script>try{var t=JSON.parse(localStorage.getItem("sd.theme"));if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+</head>
+<body data-page="news-feed">
+<main><div class="page-grid"><nav class="toc"></nav><article class="content">
+
+<h1>News feed (Twitter / Instagram)</h1>
+<p class="lead">Show each user the posts of the people they follow. The most famous design question, since it forces one decision: do the work when somebody <b>posts</b> or when somebody <b>reads</b>?</p>
+<div class="meta-row" data-progress></div>
+
+<h2 id="1-requirements">1. Requirements</h2>
+<p><b>Features:</b> post (text, image), follow, home feed newest first or ranked. <i>Left out:</i> comments, search, ads.</p>
+<p><b>Qualities:</b> the feed loads in under 200 ms, a new post appears within ~1 minute (eventual is fine), very available. 200M daily users.</p>
+
+<h2 id="2-numbers">2. Numbers</h2>
+<p>Posts: 200M a day ≈ 2,300/s. Feed reads: 200M × 10 a day ≈ <b>23,000/s</b>, peak 100,000/s. Push cost: 2,300 × 200 followers on average ≈ <b>460,000 list inserts per second</b>. Feed cache: 100M active users × 800 IDs × 8 bytes ≈ <b>640 GB</b>, so a Redis cluster (plan 2 to 3 × for overhead).</p>
+
+<h2 id="3-api-and-data">3. API and data</h2>
+<pre><code>
+POST /v1/posts                {text, media_ids}
+GET  /v1/feed?cursor=&amp;limit=20
+PUT  /v1/users/{id}/follow
+
+posts:    post_id (Snowflake) | author_id | text | media | created_at     shard: post_id or author_id
+follows:  (follower_id, followee_id)  and the reverse table (followee_id, follower_id)
+feed:     Redis list per user: post IDs only
+</code></pre>
+<p>Follows are stored <b>twice</b>, because both "whom do I follow?" and "who follows me?" are needed, each from a single shard.</p>
+
+<h2 id="4-design">4. Design</h2>
+<div class="anim" id="anim-feed-design" data-anim="feed-design"></div>
+
+<h2 id="5-deep-dives">5. Deep dives</h2>
+<h3 class="toc-item" id="push-pull-hybrid">Push, pull, hybrid</h3>
+<div class="table-wrap"><table>
+<tr><th></th><th>Push</th><th>Pull</th></tr>
+<tr><td>Post by a normal user</td><td>200 inserts</td><td>1 insert</td></tr>
+<tr><td>Post by a star</td><td>100M inserts</td><td>1 insert</td></tr>
+<tr><td>Open the feed</td><td>1 read</td><td>Query everyone you follow, merge</td></tr>
+</table></div>
+<p><b>Hybrid:</b> push up to about 10,000–100,000 followers, pull above that. The threshold is a setting, not a law.</p>
+<h3 class="toc-item" id="ranking">Ranking</h3>
+<p>Collect ~500 candidates (feed list + celebrities + some recommended), score them with a model, mix. See <a href="ml-systems.html#recommendation-and-ranking">recommendation</a>. Store the ranked result for the session, or page 2 repeats posts from page 1.</p>
+<h3 class="toc-item" id="images">Images</h3>
+<p>Presigned upload, several sizes, CDN. The post becomes visible only when its media is ready.</p>
+
+<h2 id="6-edge-cases">6. Edge cases</h2>
+<div class="table-wrap"><table>
+<tr><th>What if…</th><th>Answer</th></tr>
+<tr><td>a post is deleted?</td><td>Lists hold only IDs. When loading, deleted ones are missing and are filtered out. Load a few more than needed.</td></tr>
+<tr><td>I follow somebody new?</td><td>Merge their latest posts into my list in the background.</td></tr>
+<tr><td>I unfollow or block somebody?</td><td>Filter on read at once, clean the list later.</td></tr>
+<tr><td>an account becomes private?</td><td>Check rights when loading the posts.</td></tr>
+<tr><td>a user returns after a year?</td><td>No list in the cache: build it by pull, then push again.</td></tr>
+<tr><td>the fan-out is late by 10 minutes?</td><td>The author must see their own post at once: add it on their side. Watch the queue's age.</td></tr>
+<tr><td>fan-out crashes halfway?</td><td>The job is repeated. Inserting the same ID twice has no effect (sorted set).</td></tr>
+<tr><td>the feed cache is lost?</td><td>Rebuild by pull with a limit. Show popular posts meanwhile.</td></tr>
+<tr><td>counters (likes) are extremely hot?</td><td>Split counter, or collect in memory and write every second.</td></tr>
+</table></div>
+
+<h2 id="7-follow-up-questions">7. Follow-up questions</h2>
+<details class="sol"><summary>How does the user see "5 new posts" without reloading?</summary>
+<p>Light polling every 30 to 60 s with the newest ID is enough: "how many newer ones?". A WebSocket for hundreds of millions of users costs far more and helps little here.</p>
+</details>
+<details class="sol"><summary>What changes for Instagram compared to Twitter?</summary>
+<p>More media, so CDN and image processing dominate the cost. Fewer posts per person, stronger ranking. The fan-out logic is the same.</p>
+</details>
+
+<h2 id="in-one-minute">In one minute</h2>
+<div class="callout exam"><span class="label">Summary</span>Save the post, fan out IDs through a queue into Redis lists, merge celebrity posts on read, load details from a post cache, media by CDN. Hardest points: celebrities, inactive users, deletes and privacy.</div>
+
+</article></div></main>
+<script src="assets/js/core.js"></script>
+<script src="assets/js/anim.js"></script>
+<script src="assets/js/anims/cases1.js"></script>
+<script>NCA.mount()</script>
+</body>
+</html>

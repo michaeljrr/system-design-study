@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Caching · System Design</title>
+<link rel="stylesheet" href="assets/css/style.css">
+<script>try{var t=JSON.parse(localStorage.getItem("sd.theme"));if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+</head>
+<body data-page="caching">
+<main><div class="page-grid"><nav class="toc"></nav><article class="content">
+
+<h1>Caching</h1>
+<p class="lead">A cache keeps a copy of data somewhere faster. It is the most effective tool for read-heavy systems, and the source of the nastiest bugs. Interviewers nearly always ask: <i>"And what if the cache is wrong, or down?"</i></p>
+<div class="meta-row" data-progress></div>
+
+<h2 id="where-can-you-cache">Where can you cache?</h2>
+<p>Closest to the user first: <b>browser → CDN → API gateway → memory inside the app server → shared cache (Redis) → the database's own buffer</b>. Each layer you add gives speed and one more place where data can be old.</p>
+
+<h2 id="the-patterns">The patterns</h2>
+<div class="anim" id="anim-cache-aside" data-anim="cache-aside"></div>
+<div class="table-wrap"><table>
+<tr><th>Pattern</th><th>How</th><th>Good</th><th>Bad</th></tr>
+<tr><td><b>Cache-aside</b></td><td>App reads the cache, on a miss the DB, then fills</td><td>Simple, survives cache failure, only caches what is used</td><td>First read is slow, small stale risk</td></tr>
+<tr><td><b>Read-through</b></td><td>The cache itself loads from the DB</td><td>Less app code</td><td>The cache must know your DB</td></tr>
+<tr><td><b>Write-through</b></td><td>Write to cache and DB together</td><td>Cache always fresh</td><td>Slower writes, caches things nobody reads</td></tr>
+<tr><td><b>Write-back</b></td><td>Write to the cache, to the DB later</td><td>Very fast writes, merges many updates</td><td><b>Data loss</b> if the cache dies</td></tr>
+<tr><td><b>Write-around</b></td><td>Write only to the DB</td><td>No pollution by data that is not read</td><td>Next read is a miss</td></tr>
+<tr><td><b>Refresh-ahead</b></td><td>Renew before expiry</td><td>No slow reads for hot keys</td><td>Wasted work if guessed wrong</td></tr>
+</table></div>
+<p><b>Default: cache-aside + TTL + delete on write.</b> Write-back suits view counters, where losing a few seconds is harmless.</p>
+<h3 class="toc-item" id="even-cache-aside-has-a-race">Even cache-aside has a race</h3>
+<div class="anim" id="anim-cache-race" data-anim="cache-race"></div>
+
+<h2 id="eviction">Eviction</h2>
+<div class="anim" id="anim-lru" data-anim="lru"></div>
+<div class="table-wrap"><table>
+<tr><th>Policy</th><th>Removes</th><th>Use</th></tr>
+<tr><td>LRU</td><td>Longest unused</td><td>Good default</td></tr>
+<tr><td>LFU</td><td>Least often used</td><td>Stable favourites, resists scans</td></tr>
+<tr><td>FIFO / TTL</td><td>Oldest</td><td>Simple, time-limited data</td></tr>
+</table></div>
+<p>Redis approximates LRU and LFU by sampling. By default it evicts <i>nothing</i> and refuses writes when full, so set <code>maxmemory-policy</code>.</p>
+
+<h2 id="when-caches-go-wrong">When caches go wrong</h2>
+<div class="anim" id="anim-stampede" data-anim="stampede"></div>
+<div class="table-wrap"><table>
+<tr><th>Problem</th><th>What happens</th><th>Fix</th></tr>
+<tr><td><b>Stampede</b> (breakdown)</td><td>One hot key expires, everyone hits the DB</td><td>Single-flight lock, early refresh, serve stale</td></tr>
+<tr><td><b>Avalanche</b></td><td>Many keys expire together, or the cache dies</td><td>Random TTL, replicas, limit load on the DB</td></tr>
+<tr><td><b>Penetration</b></td><td>Requests for things that do not exist: always a miss</td><td>Cache "not found" briefly, Bloom filter</td></tr>
+<tr><td><b>Hot key</b></td><td>One key exceeds what a cache node can serve</td><td>Local cache in the app, copies <code>key#1…#5</code></td></tr>
+<tr><td><b>Big key</b></td><td>A 50 MB value blocks single-threaded Redis</td><td>Split it, use a hash</td></tr>
+<tr><td><b>Cold start</b></td><td>After a restart nothing is cached</td><td>Warm up, send traffic gradually</td></tr>
+<tr><td><b>Stale data</b></td><td>Old price shown</td><td>Delete on write, short TTL, version in the key</td></tr>
+<tr><td><b>Lost invalidation</b></td><td>The delete failed</td><td>Retry via CDC or a queue. TTL as a safety net.</td></tr>
+</table></div>
+<div class="callout exam"><span class="label">Always say this</span>"If the cache goes down, the database gets N times its normal load. So I'd run replicas with failover, limit concurrent DB queries, and serve reduced results until it is warm again."</div>
+
+<h2 id="what-not-to-cache">What not to cache</h2>
+<p>Data that changes on almost every read, data that must be exact (balance at the moment of payment), data with a low hit rate, and secrets.</p>
+
+<h2 id="redis-in-five-lines">Redis in five lines</h2>
+<ul>
+<li>Commands run on <b>one thread</b>, so each is atomic. Several steps: Lua script or <code>MULTI</code>.</li>
+<li>Types: string, hash, list, set, <b>sorted set</b> (leaderboards), stream, HyperLogLog, geo.</li>
+<li>Saves with snapshots (RDB) and/or a log (AOF). With the usual setting, up to 1 second can be lost.</li>
+<li>Replication is <b>asynchronous</b>: a failover can lose writes that were already confirmed.</li>
+<li>Cluster: 16,384 hash slots spread over the nodes. Multi-key commands need the same slot: <code>{user7}:cart</code>.</li>
+</ul>
+
+<h2 id="interview-questions">Interview questions</h2>
+<details class="sol"><summary>Delete or update the cache on a write?</summary>
+<p>Delete. With updates, two writers may write the DB in one order and the cache in the other, and the old value stays. Deleting is also cheaper when the value is written often and read rarely.</p>
+</details>
+<details class="sol"><summary>Hit rate went from 95% to 90%. Bad?</summary>
+<p>Yes: misses doubled from 5% to 10%, so the database gets <b>twice</b> the load. Think in miss rate, not hit rate.</p>
+</details>
+<details class="sol"><summary>How do you keep in-memory caches on 100 app servers in sync?</summary>
+<p>Accept a short TTL (a few seconds) for data that allows it, or broadcast invalidations by pub/sub. A missed message is caught by the TTL. Do not aim for perfect consistency here.</p>
+</details>
+<details class="sol"><summary>How do you cache a personal news feed?</summary>
+<p>Cache the parts, not the page: a list of post IDs per user, and each post object once under its own key. A changed post is then changed in one place, for everyone.</p>
+</details>
+
+</article></div></main>
+<script src="assets/js/core.js"></script>
+<script src="assets/js/anim.js"></script>
+<script src="assets/js/anims/data1.js"></script>
+<script>NCA.mount()</script>
+</body>
+</html>

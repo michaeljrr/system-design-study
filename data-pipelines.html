@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Batch &amp; stream processing · System Design</title>
+<link rel="stylesheet" href="assets/css/style.css">
+<script>try{var t=JSON.parse(localStorage.getItem("sd.theme"));if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+</head>
+<body data-page="data-pipelines">
+<main><div class="page-grid"><nav class="toc"></nav><article class="content">
+
+<h1>Batch &amp; stream processing</h1>
+<p class="lead">Some questions are not about serving requests but about processing mountains of events: clicks, logs, payments, sensor data. The two basic modes are <b>batch</b> (all of it, later) and <b>stream</b> (each event, now).</p>
+<div class="meta-row" data-progress></div>
+
+<h2 id="batch-or-stream">Batch or stream</h2>
+<div class="table-wrap"><table>
+<tr><th></th><th>Batch</th><th>Stream</th></tr>
+<tr><td>Input</td><td>Complete, finite (yesterday's logs)</td><td>Never ends</td></tr>
+<tr><td>Delay</td><td>Minutes to hours</td><td>Milliseconds to minutes</td></tr>
+<tr><td>Errors</td><td>Run it again</td><td>Hard: state, late events</td></tr>
+<tr><td>Tools</td><td>Spark, SQL warehouse</td><td>Flink, Kafka Streams, Spark Streaming</td></tr>
+<tr><td>For</td><td>Reports, billing, model training</td><td>Alerts, fraud, live dashboards</td></tr>
+</table></div>
+<div class="say">"Does the business act on this within seconds? If not, an hourly batch job is much simpler and I'd start there."</div>
+
+<h2 id="mapreduce-in-one-minute">MapReduce in one minute</h2>
+<p>Count words in 10 TB: (1) <b>Map:</b> 1,000 machines each read their part and emit <code>(word, 1)</code>. (2) <b>Shuffle:</b> all pairs with the same word go to the same machine. (3) <b>Reduce:</b> add them up. Spark follows the same idea, but keeps data in memory. The <b>shuffle</b> is always the expensive part, and <b>skew</b> (one word is everywhere) makes one machine take forever. Remedies: pre-add on the map side, split the hot key.</p>
+
+<h2 id="time-in-streams">Time in streams</h2>
+<div class="anim" id="anim-watermark" data-anim="watermark"></div>
+<div class="table-wrap"><table>
+<tr><th>Window</th><th>Example</th></tr>
+<tr><td><b>Tumbling</b></td><td>12:00–12:05, 12:05–12:10: no overlap</td></tr>
+<tr><td><b>Sliding / hopping</b></td><td>Last 5 minutes, updated every minute</td></tr>
+<tr><td><b>Session</b></td><td>Until the user has been quiet for 30 minutes</td></tr>
+</table></div>
+<p><b>State and crashes:</b> a stream job keeps counts in memory. It regularly saves a <b>checkpoint</b> (its state plus its position in the log). After a crash it goes back to both together, so every event affects the state exactly once. Output to the outside must be idempotent, e.g. "set the count for ad 7, 12:05 to 412", not "add 1".</p>
+
+<h2 id="lambda-and-kappa">Lambda and Kappa</h2>
+<div class="table-wrap"><table>
+<tr><th></th><th>Lambda</th><th>Kappa</th></tr>
+<tr><td>Idea</td><td>Fast stream layer + exact batch layer</td><td>Stream only; to recompute, replay the log</td></tr>
+<tr><td>Good</td><td>Robust, exact in the end</td><td>One code base</td></tr>
+<tr><td>Bad</td><td>The same logic written twice</td><td>Replaying a year takes long</td></tr>
+</table></div>
+
+<h2 id="where-the-data-ends-up">Where the data ends up</h2>
+<div class="table-wrap"><table>
+<tr><th></th><th>Data lake</th><th>Warehouse</th><th>Lakehouse</th></tr>
+<tr><td>Holds</td><td>Raw files (Parquet) in an object store</td><td>Cleaned tables</td><td>Tables with transactions on top of lake files (Iceberg, Delta)</td></tr>
+<tr><td>For</td><td>Everything, cheap, ML</td><td>Business reports</td><td>Both</td></tr>
+</table></div>
+<p><b>ETL or ELT:</b> transform before loading, or load raw data and transform inside the warehouse (today's habit).</p>
+<p><b>CDC (change data capture):</b> read the database's own log to copy changes elsewhere. No extra load from full exports, and deletes are seen too.</p>
+
+<h2 id="making-analytics-fast">Making analytics fast</h2>
+<ul>
+<li><b>Column format</b> (Parquet): read only the columns you need.</li>
+<li><b>Partition by date</b>, so a query for one day touches one folder.</li>
+<li><b>Pre-aggregate</b> (rollups): per minute, hour, day.</li>
+<li><b>Star schema:</b> one big table of facts (sales) with small tables around it (product, shop, date).</li>
+</ul>
+
+<h2 id="edge-cases">Edge cases</h2>
+<div class="table-wrap"><table>
+<tr><th>Problem</th><th>Answer</th></tr>
+<tr><td>Events arrive days late</td><td>Watermark for live numbers, nightly recomputation for exact ones</td></tr>
+<tr><td>Same event twice</td><td>Event ID, deduplicate in a time window</td></tr>
+<tr><td>A bug wrote wrong numbers for a week</td><td>Keep raw data, fix the code, <b>replay</b> (backfill)</td></tr>
+<tr><td>Someone renames a field</td><td>Schema registry that rejects incompatible changes</td></tr>
+<tr><td>One key has 30% of all events</td><td>Split the key, aggregate in two steps</td></tr>
+<tr><td>Job runs twice for one day</td><td>Overwrite the whole partition instead of appending</td></tr>
+</table></div>
+
+<h2 id="interview-questions">Interview questions</h2>
+<details class="sol"><summary>Design a dashboard showing sales per minute.</summary>
+<p>Orders → outbox/CDC → Kafka → stream job with 1-minute windows by event time → OLAP store with one row per (minute, product, region) → dashboard refreshing every few seconds. Late events update the row (upsert). Exact numbers for finance come from a nightly job on the source tables.</p>
+</details>
+<details class="sol"><summary>Stream numbers and batch numbers differ. Which one is right?</summary>
+<p>Normally batch, because it has seen late events. Show "preliminary" on fresh numbers, and set an alert if the difference exceeds, say, 1%: that points to a bug.</p>
+</details>
+
+</article></div></main>
+<script src="assets/js/core.js"></script>
+<script src="assets/js/anim.js"></script>
+<script src="assets/js/anims/data2.js"></script>
+<script>NCA.mount()</script>
+</body>
+</html>

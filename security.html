@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Security &amp; privacy · System Design</title>
+<link rel="stylesheet" href="assets/css/style.css">
+<script>try{var t=JSON.parse(localStorage.getItem("sd.theme"));if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+</head>
+<body data-page="security">
+<main><div class="page-grid"><nav class="toc"></nav><article class="content">
+
+<h1>Security &amp; privacy</h1>
+<p class="lead">Few interviews are about security alone, but a missing login check or an open file link is noticed. Two or three well-placed sentences are enough for most rounds.</p>
+<div class="meta-row" data-progress></div>
+
+<h2 id="who-are-you-and-what-may-you-do">Who are you, and what may you do?</h2>
+<p><b>Authentication</b> = who are you? <b>Authorisation</b> = are you allowed to do this?</p>
+<div class="table-wrap"><table>
+<tr><th></th><th>Server session</th><th>JWT (signed token)</th></tr>
+<tr><td>Stored</td><td>Server or Redis; the client has only an ID</td><td>Entirely in the client</td></tr>
+<tr><td>Check</td><td>Lookup</td><td>Verify the signature, no lookup</td></tr>
+<tr><td>Log out now</td><td>Delete it: works at once</td><td><b>Hard</b>: valid until it expires</td></tr>
+<tr><td>Good for</td><td>Web apps</td><td>Between services, short lifetimes</td></tr>
+</table></div>
+<p><b>The usual compromise:</b> access token valid for 5 to 15 minutes + refresh token stored on the server, which can be revoked. Rotate the refresh token on every use: if an old one shows up, it was stolen, so end the whole session family.</p>
+<div class="anim" id="anim-oauth" data-anim="oauth"></div>
+<p><b>Permission models:</b> RBAC (roles: admin, editor), ABAC (rules on attributes: "same department, office hours"), ReBAC (relations: "may view, because they are in a group that owns the folder", as in Google Drive).</p>
+<p><b>The most common hole (IDOR):</b> <code>GET /invoices/1235</code> returns another customer's invoice, because only the login was checked. Always check <b>ownership of the object</b>.</p>
+
+<h2 id="protecting-data">Protecting data</h2>
+<div class="table-wrap"><table>
+<tr><th>Where</th><th>How</th></tr>
+<tr><td>In transit</td><td>TLS everywhere, mTLS between services</td></tr>
+<tr><td>At rest</td><td>Disk or database encryption, keys in a KMS</td></tr>
+<tr><td>Very sensitive fields</td><td>Encrypt in the application, or tokenise (cards)</td></tr>
+<tr><td>Passwords</td><td><b>Argon2id or bcrypt</b> with a salt. Never SHA-256: it is too fast.</td></tr>
+<tr><td>Secrets</td><td>A vault, rotated. Never in code or logs.</td></tr>
+<tr><td>End to end</td><td>Only the devices hold keys. The server cannot search or moderate the content.</td></tr>
+</table></div>
+<p><b>Envelope encryption:</b> each object has its own data key, and that key is encrypted by a master key in the KMS. Changing the master key then only means re-encrypting small keys, not all data.</p>
+
+<h2 id="attacks-and-answers">Attacks and answers</h2>
+<div class="table-wrap"><table>
+<tr><th>Attack</th><th>Answer in the design</th></tr>
+<tr><td>SQL injection</td><td>Prepared statements</td></tr>
+<tr><td>XSS</td><td>Escape output, Content-Security-Policy, HttpOnly cookies</td></tr>
+<tr><td>CSRF</td><td>SameSite cookies, CSRF token</td></tr>
+<tr><td>SSRF</td><td>Block internal addresses for URLs given by users</td></tr>
+<tr><td>Password guessing</td><td>Limit by account <i>and</i> IP, MFA, breached-password check</td></tr>
+<tr><td>DDoS</td><td>CDN / anycast absorbs it, limits at the edge, cheap checks before expensive ones</td></tr>
+<tr><td>Scraping</td><td>Limits per account, no guessable IDs</td></tr>
+<tr><td>Replayed request</td><td>Time stamp + one-time number inside the signature</td></tr>
+<tr><td>Malicious upload</td><td>Check the real type, scan, serve from another domain</td></tr>
+</table></div>
+
+<h2 id="privacy">Privacy</h2>
+<ul>
+<li>Collect less. What you do not store cannot leak.</li>
+<li><b>Right to erasure (GDPR):</b> how do you delete a person from backups, logs and the data lake? Practical answer: encrypt each person's data with <b>their own key</b> and delete the key (<b>crypto-shredding</b>).</li>
+<li><b>Data residency:</b> EU users' data stays in EU shards. So the region belongs in the shard key.</li>
+<li>No personal data in logs, URLs or metrics labels.</li>
+<li>An audit log that cannot be changed: who accessed what, when.</li>
+</ul>
+
+<h2 id="interview-questions">Interview questions</h2>
+<details class="sol"><summary>A user reports a stolen phone. How do you log them out everywhere?</summary>
+<p>Revoke all refresh tokens at once. Access tokens still live for up to 15 minutes. For sensitive actions, check a "tokens valid after" time stamp per user, cached in Redis. Then even these fail immediately.</p>
+</details>
+<details class="sol"><summary>How do you share a private photo by link?</summary>
+<p>Object store stays private. The app checks permission and issues a <b>signed URL</b> with a short lifetime. For share links: a long random token (128 bits) that maps to the photo, can be revoked, has an optional expiry, and is limited against guessing.</p>
+</details>
+<details class="sol"><summary>How would you store credit cards?</summary>
+<p>I would not. The provider's form sends the card straight to them, and I get a token. This keeps my systems out of most of the PCI rules.</p>
+</details>
+
+</article></div></main>
+<script src="assets/js/core.js"></script>
+<script src="assets/js/anim.js"></script>
+<script src="assets/js/anims/scale.js"></script>
+<script>NCA.mount()</script>
+</body>
+</html>

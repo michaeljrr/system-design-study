@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>APIs &amp; real-time updates · System Design</title>
+<link rel="stylesheet" href="assets/css/style.css">
+<script>try{var t=JSON.parse(localStorage.getItem("sd.theme"));if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+</head>
+<body data-page="apis">
+<main><div class="page-grid"><nav class="toc"></nav><article class="content">
+
+<h1>APIs &amp; real-time updates</h1>
+<p class="lead">The API is the contract of your system. In an interview you write 3 to 5 endpoints in a few minutes, and small details such as pagination and idempotency show experience.</p>
+<div class="meta-row" data-progress></div>
+
+<h2 id="rest-grpc-graphql">REST, gRPC, GraphQL</h2>
+<div class="table-wrap"><table>
+<tr><th></th><th>REST</th><th>gRPC</th><th>GraphQL</th></tr>
+<tr><td>Format</td><td>JSON over HTTP</td><td>Binary (protobuf) over HTTP/2</td><td>One endpoint, the client writes the query</td></tr>
+<tr><td>Strong at</td><td>Public APIs, caching, simplicity</td><td>Speed, types, streaming between services</td><td>Screens that need many different fields</td></tr>
+<tr><td>Weak at</td><td>Too much or too little data per call</td><td>Browsers need a proxy</td><td>Caching, expensive queries, N+1</td></tr>
+</table></div>
+<p><b>Default:</b> REST outside, gRPC inside. Name GraphQL when many different clients need different data.</p>
+<h3 class="toc-item" id="rest-rules-worth-knowing">REST rules worth knowing</h3>
+<ul>
+<li>Nouns, not verbs: <code>POST /orders</code>, not <code>/createOrder</code>.</li>
+<li><code>GET</code>, <code>PUT</code> and <code>DELETE</code> are <b>idempotent</b>: doing them twice is the same as once. <code>POST</code> is not.</li>
+<li>Status codes: <code>200</code> OK, <code>201</code> created, <code>202</code> accepted for later, <code>304</code> unchanged, <code>400</code> bad input, <code>401</code> who are you, <code>403</code> not allowed, <code>404</code> not found, <code>409</code> conflict, <code>429</code> too many, <code>500</code> our bug, <code>503</code> overloaded, <code>504</code> upstream timeout.</li>
+<li>Version it: <code>/v1/…</code>. Adding a field is safe. Removing or renaming one is not.</li>
+</ul>
+
+<h2 id="pagination">Pagination</h2>
+<div class="anim" id="anim-pagination" data-anim="pagination"></div>
+<p>Use the cursor by default. Make it opaque (base64) so you can change it later, and always add a unique tie-breaker such as <code>id</code>, because several rows can share a time stamp. Offset is acceptable for small admin tables with page numbers.</p>
+
+<h2 id="idempotency">Idempotency</h2>
+<div class="anim" id="anim-idempotency" data-anim="idempotency"></div>
+<p><b>Edge cases an interviewer will ask about:</b></p>
+<ul>
+<li><i>Same key, different body?</i> Return <code>422</code> or <code>409</code>. It is a client bug.</li>
+<li><i>Second request arrives while the first is still running?</i> Return <code>409</code> "in progress", or wait for the first.</li>
+<li><i>How long to keep keys?</i> Longer than clients retry: 24 hours is typical.</li>
+<li><i>Server dies after charging, before saving?</i> On retry, pass the same key on to the bank, or ask the bank for the status. See <a href="payments.html">payments</a>.</li>
+</ul>
+
+<h2 id="real-time-updates">Real-time updates</h2>
+<div class="anim" id="anim-realtime-options" data-anim="realtime-options"></div>
+<div class="table-wrap"><table>
+<tr><th></th><th>Delay</th><th>Direction</th><th>Server state</th><th>Pick for</th></tr>
+<tr><td>Polling</td><td>Interval</td><td>Pull</td><td>None</td><td>Dashboards, job status</td></tr>
+<tr><td>Long polling</td><td>Low</td><td>Pull</td><td>A held request</td><td>When proxies block other options</td></tr>
+<tr><td>SSE</td><td>Very low</td><td>Server → client</td><td>Open connection</td><td>Feeds, notifications, LLM output</td></tr>
+<tr><td>WebSocket</td><td>Very low</td><td>Both</td><td>Open connection</td><td>Chat, games, editors</td></tr>
+<tr><td>Webhook</td><td>Low</td><td>Server → server</td><td>None</td><td>Payment events, integrations</td></tr>
+</table></div>
+<h3 class="toc-item" id="many-connections-many-servers">Many connections, many servers</h3>
+<div class="anim" id="anim-ws-scale" data-anim="ws-scale"></div>
+
+<h2 id="long-running-requests">Long-running requests</h2>
+<p>Never keep an HTTP request open for minutes.</p>
+<ol>
+<li><code>POST /exports</code> → <code>202 Accepted</code>, <code>{job_id}</code></li>
+<li>A worker does the job and updates its status.</li>
+<li>The client polls <code>GET /exports/{job_id}</code>, or gets a push or webhook.</li>
+</ol>
+
+<h2 id="webhooks-done-right">Webhooks done right</h2>
+<p>Sign every call (HMAC with a time stamp, so it cannot be replayed), retry with backoff for a day or more, send an event ID so the receiver can drop duplicates, and do not promise order. As a receiver: check the signature, put it on a queue, answer <code>200</code> at once.</p>
+<p><b>Security edge case:</b> a user could register <code>http://169.254.169.254/</code> as the URL and make <i>your</i> server read internal data (SSRF). Block private addresses, also after DNS resolution.</p>
+
+<h2 id="interview-questions">Interview questions</h2>
+<details class="sol"><summary>How do you change an API that millions of old mobile apps still use?</summary>
+<p>Only make additive changes in place. For breaking ones, run <code>/v2</code> next to <code>/v1</code>, with <code>/v1</code> translated to the new logic inside. Measure who still uses v1, announce a date, and have a "please update" screen for very old apps. Mobile clients can live for years.</p>
+</details>
+<details class="sol"><summary>One endpoint returns a list, and the app then calls another endpoint per item. Problem?</summary>
+<p>That is the N+1 problem: 1 + 50 calls, each a round trip. Offer a batch endpoint (<code>GET /users?ids=…</code>), include the needed fields in the list, or add a backend-for-frontend that combines them close to the data.</p>
+</details>
+<details class="sol"><summary>How would the client know its job is finished without polling every second?</summary>
+<p>Poll with growing intervals (1, 2, 4 s, up to 30), or open an SSE stream for the job. Polling stays as the fallback, since pushes can be lost.</p>
+</details>
+
+</article></div></main>
+<script src="assets/js/core.js"></script>
+<script src="assets/js/anim.js"></script>
+<script src="assets/js/anims/basics.js"></script>
+<script>NCA.mount()</script>
+</body>
+</html>

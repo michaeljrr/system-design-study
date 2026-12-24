@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The interview method · System Design</title>
+<link rel="stylesheet" href="assets/css/style.css">
+<script>try{var t=JSON.parse(localStorage.getItem("sd.theme"));if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+</head>
+<body data-page="framework">
+<main><div class="page-grid"><nav class="toc"></nav><article class="content">
+
+<h1>The interview method</h1>
+<p class="lead">A system design interview is not a quiz. You get a vague sentence ("design Twitter") and 45 minutes, and you are judged on how you turn it into a sensible system <b>out loud</b>. This page gives you a fixed order of steps, so you always know what to do next.</p>
+<div class="meta-row" data-progress></div>
+
+<h2 id="what-the-interviewer-is-scoring">What the interviewer is scoring</h2>
+<p>You are never scored on reaching "the" right answer. Most companies use some version of these four:</p>
+<div class="table-wrap"><table>
+<tr><th>Signal</th><th>Strong</th><th>Weak</th></tr>
+<tr><td><b>Problem exploration</b></td><td>Asks 3 to 5 questions that change the design, then fixes the scope</td><td>Starts drawing at once, or asks 20 questions</td></tr>
+<tr><td><b>High-level design</b></td><td>A complete, simple design that works end to end</td><td>Buzzwords, missing data flow, boxes without a reason</td></tr>
+<tr><td><b>Technical depth</b></td><td>Goes deep in 2 or 3 places, knows how things work inside</td><td>"We'll just use Kafka" with no reason why</td></tr>
+<tr><td><b>Communication and trade-offs</b></td><td>"I choose A over B because…, the cost is…"</td><td>States choices as facts, or goes silent</td></tr>
+</table></div>
+<div class="callout exam"><span class="label">The most important sentence shape</span>"I would use <b>X</b> because our requirement is <b>Y</b>. The downside is <b>Z</b>, which is acceptable here because <b>W</b>." Use it for every box you draw.</div>
+
+<h2 id="the-45-minute-plan">The 45-minute plan</h2>
+<div class="phase"><div style="--m:5"><b>1. Requirements</b>5 min</div><div style="--m:3"><b>2. Numbers</b>3 min</div><div style="--m:5"><b>3. API + data</b>5 min</div><div style="--m:12"><b>4. High-level design</b>12 min</div><div style="--m:15"><b>5. Deep dives</b>15 min</div><div style="--m:5"><b>6. Wrap up</b>5 min</div></div>
+<h3 class="toc-item" id="1-requirements-5-min">1. Requirements (5 min)</h3>
+<p><b>Functional:</b> what can users <i>do</i>? Pick the <b>top 3</b> and say what you leave out.</p>
+<div class="say">"Users can post, follow people, and see a home feed. I'll leave out search, ads and direct messages unless you'd like one of them. Does that match what you have in mind?"</div>
+<p><b>Non-functional:</b> how well must it work? Ask only what changes the design:</p>
+<div class="table-wrap"><table>
+<tr><th>Ask</th><th>Because it decides</th></tr>
+<tr><td>How many daily users? Read-heavy or write-heavy?</td><td>Caching, replicas, sharding</td></tr>
+<tr><td>How fast must it feel (p99)?</td><td>Precompute or compute on read, CDN, regions</td></tr>
+<tr><td>Is stale data OK? For how long?</td><td>Strong or eventual consistency</td></tr>
+<tr><td>What is worse: showing an error, or something wrong?</td><td>CP or AP</td></tr>
+<tr><td>Can we ever lose data?</td><td>Replication, queues, acknowledgements</td></tr>
+<tr><td>One region or global?</td><td>Multi-region, data residency</td></tr>
+<tr><td>Spiky traffic (sales, sports)?</td><td>Queues, waiting rooms, autoscaling</td></tr>
+</table></div>
+<div class="callout tip"><span class="label">Consistency is usually per feature</span>"Seat booking must be strongly consistent. The seat <i>map</i> can be a second old." Saying this early earns a lot of credit.</div>
+<h3 class="toc-item" id="2-numbers-3-min">2. Numbers (3 min)</h3>
+<p>Estimate only what leads to a decision: requests per second, storage in 5 years, bandwidth if there is media. See <a href="estimation.html">estimation</a>.</p>
+<div class="anim" id="anim-read-vs-write" data-anim="read-vs-write"></div>
+<h3 class="toc-item" id="3-api-and-data-model-5-min">3. API and data model (5 min)</h3>
+<p>Write 3 to 5 endpoints, one per functional requirement. Then list the main entities, their key fields, and above all the <b>access patterns</b> ("get the latest 20 posts of a user"). Access patterns choose the database, not the other way round.</p>
+<pre><code>
+POST /v1/posts            {text, media_ids}      header: Idempotency-Key   → 201 {post_id}
+GET  /v1/feed?cursor=…&amp;limit=20                                            → {items, next_cursor}
+POST /v1/users/{id}/follow                                                 → 204
+</code></pre>
+<div class="callout warn"><span class="label">Common slip</span>Take the user's identity from the auth token, not from a <code>user_id</code> in the request body. Otherwise anyone can post as anyone.</div>
+<h3 class="toc-item" id="4-high-level-design-12-min">4. High-level design (12 min)</h3>
+<p>Draw the simplest thing that satisfies requirement 1, and walk one request through it. Then requirement 2, then 3. Do not add caches and queues yet unless a number demands it. This is how a design grows:</p>
+<div class="anim" id="anim-grow-one-to-millions" data-anim="grow-one-to-millions"></div>
+<h3 class="toc-item" id="5-deep-dives-15-min">5. Deep dives (15 min)</h3>
+<p>This is where levels are decided. Pick the 2 or 3 hardest parts <b>yourself</b>:</p>
+<div class="say">"The most interesting risks here are the celebrity fan-out and what happens when the cache fails. I'd like to start with fan-out, unless you'd rather go somewhere else."</div>
+<p>How to find them: go through your non-functional requirements and ask of each, "where does my design break this?"</p>
+<ul>
+<li><b>10× traffic:</b> what falls over first?</li>
+<li><b>Hot key:</b> what if one user, item or event gets most of the traffic?</li>
+<li><b>Each box dies:</b> what does the user see? Is data lost?</li>
+<li><b>Same request twice</b>, or two people at the same moment?</li>
+<li><b>Slow, not dead:</b> what if a dependency takes 30 seconds?</li>
+</ul>
+<p>The <a href="edge-cases.html">edge-case playbook</a> has ready answers for all of these.</p>
+<h3 class="toc-item" id="6-wrap-up-5-min">6. Wrap up (5 min)</h3>
+<p>Summarise in three sentences, name the weakest point of your own design, and say what you would do next: monitoring, cost, security, rollout.</p>
+
+<h2 id="what-each-level-is-expected-to-show">What each level is expected to show</h2>
+<div class="table-wrap"><table>
+<tr><th>Level</th><th>Expectation</th></tr>
+<tr><td><b>Intern / junior</b></td><td>A working high-level design with some help. Knows what a cache, index, queue and load balancer do.</td></tr>
+<tr><td><b>Mid</b></td><td>Drives most of it. Clear API and data model, good reasons, one or two solid deep dives when asked.</td></tr>
+<tr><td><b>Senior</b></td><td>Drives everything. Finds the hard parts without being asked, compares alternatives, quantifies, handles failures.</td></tr>
+<tr><td><b>Staff+</b></td><td>All of that quickly, then goes beyond: migration, operations, cost, team boundaries, what <i>not</i> to build.</td></tr>
+</table></div>
+
+<h2 id="kinds-of-rounds">Kinds of rounds</h2>
+<ul>
+<li><b>Product design</b> ("design Instagram"): user features, API and data model carry more weight.</li>
+<li><b>Infrastructure design</b> ("design a message queue"): internals, replication, failure modes carry more weight.</li>
+<li><b>Practical</b> ("this page is slow, fix it"): measure first, then change. Go in order: is it the client, network, app, or database? One query plan beats ten guesses.</li>
+<li><b>ML or LLM design</b>: see <a href="ml-systems.html">ML &amp; LLM systems</a>.</li>
+</ul>
+
+<h2 id="when-you-are-stuck">When you are stuck</h2>
+<div class="table-wrap"><table>
+<tr><th>Situation</th><th>What to do</th></tr>
+<tr><td>You don't know the product</td><td>Ask: "Could you describe how a user would use it?" That is allowed.</td></tr>
+<tr><td>You don't know a technology they mention</td><td>"I haven't used it. I understand it as a …. I'd reason about it like this…"</td></tr>
+<tr><td>The interviewer pushes back</td><td>They are often testing, not correcting. Think: is there a requirement I missed? Change your mind if so, and say why. If not, defend it calmly.</td></tr>
+<tr><td>Silence for 30 seconds</td><td>Say what you are weighing: "I'm deciding between X and Y…"</td></tr>
+<tr><td>You find a mistake in your design</td><td>Say it. "This breaks if two people click at once. Let me fix it." That is a <b>plus</b>.</td></tr>
+<tr><td>Running out of time</td><td>"Let me sketch the rest briefly, then go deep wherever you like."</td></tr>
+</table></div>
+
+<h2 id="red-flags-that-fail-people">Red flags that fail people</h2>
+<ul>
+<li>Naming technologies instead of properties. Say "a durable, replayable log, such as Kafka".</li>
+<li>Sharding, microservices and multi-region for 1,000 users.</li>
+<li>Copying a memorised diagram that ignores the stated requirements.</li>
+<li>Never mentioning a failure.</li>
+<li>Letting the interviewer lead the whole way (at senior level).</li>
+</ul>
+
+<h2 id="checklist-to-run-in-your-head">Checklist to run in your head</h2>
+<ol>
+<li>Did I confirm scope and the top 3 features?</li>
+<li>Can I walk through <b>every</b> requirement on my diagram?</li>
+<li>For each data store: why this type, what is the key, what are the indexes?</li>
+<li>What is the source of truth, and which stores are copies?</li>
+<li>Is there a single point of failure?</li>
+<li>What if a request comes twice? What if two come at once?</li>
+<li>What is the hot key?</li>
+<li>How do we know that it is broken (metrics, alerts)?</li>
+</ol>
+
+</article></div></main>
+<script src="assets/js/core.js"></script>
+<script src="assets/js/anim.js"></script>
+<script src="assets/js/anims/basics.js"></script>
+<script>NCA.mount()</script>
+</body>
+</html>

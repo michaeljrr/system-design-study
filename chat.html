@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chat (WhatsApp / Slack) · System Design</title>
+<link rel="stylesheet" href="assets/css/style.css">
+<script>try{var t=JSON.parse(localStorage.getItem("sd.theme"));if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+</head>
+<body data-page="chat">
+<main><div class="page-grid"><nav class="toc"></nav><article class="content">
+
+<h1>Chat (WhatsApp / Slack)</h1>
+<p class="lead">One-to-one and group messages, delivered at once if the receiver is online and later if not. The core: long-lived connections, order, and never losing a message.</p>
+<div class="meta-row" data-progress></div>
+
+<h2 id="1-requirements">1. Requirements</h2>
+<p><b>Features:</b> 1:1 and group chat (up to ~500), sent/delivered/read ticks, history on several devices, online status, images. <i>Left out:</i> calls.</p>
+<p><b>Qualities:</b> delivery under 500 ms, <b>no message lost</b>, correct order inside a chat, works with bad networks. 500M daily users, 40 messages each.</p>
+
+<h2 id="2-numbers">2. Numbers</h2>
+<p>20 billion messages a day ≈ <b>230,000/s</b>, peak ~700,000/s. × 200 bytes = <b>4 TB a day</b>, 1.5 PB a year before copies. Connections: 100M online at the same time ÷ 200,000 per server = <b>500 gateways</b>.</p>
+
+<h2 id="3-api-and-data">3. API and data</h2>
+<pre><code>
+WebSocket  →  {type: "send", chat_id, client_msg_id, text}
+           ←  {type: "ack",  client_msg_id, seq}
+           ←  {type: "msg",  chat_id, seq, sender, text}
+GET /v1/chats/{id}/messages?before_seq=…          history
+
+messages: PK (chat_id, bucket), sort: seq DESC | sender | text | client_msg_id
+members:  (chat_id, user_id) | last_read_seq | last_delivered_seq
+</code></pre>
+<p>Wide-column store (Cassandra, ScyllaDB), since it is almost all writing, and always read by chat in order.</p>
+
+<h2 id="4-design">4. Design</h2>
+<div class="anim" id="anim-chat-design" data-anim="chat-design"></div>
+
+<h2 id="5-deep-dives">5. Deep dives</h2>
+<h3 class="toc-item" id="order">Order</h3>
+<p>Phone clocks are wrong, and server clocks differ. So: <b>one sequence number per chat</b>, assigned by the one server that is responsible for this chat (hash of the chat ID), or by an atomic counter. No global order is needed.</p>
+<h3 class="toc-item" id="delivery-at-least-once-deduplication">Delivery: at least once + deduplication</h3>
+<p>The sender repeats until it gets the ack, and the server ignores a <code>client_msg_id</code> it already knows. The receiver acknowledges, and ignores any <code>seq</code> it already has.</p>
+<h3 class="toc-item" id="groups">Groups</h3>
+<div class="table-wrap"><table>
+<tr><th>Size</th><th>Method</th></tr>
+<tr><td>Small (≤ 500)</td><td>One stored message. Push to all members who are online.</td></tr>
+<tr><td>Huge channels (100,000)</td><td>Do not push to all. Send "new messages" to those who have it open, load on opening.</td></tr>
+</table></div>
+<p>Read ticks in groups: only store <code>last_read_seq</code> per member. "Read by" is computed from it, instead of one row per message and member.</p>
+<h3 class="toc-item" id="online-status">Online status</h3>
+<p>Heartbeat every ~30 s to Redis with a TTL. Tell only the people who currently have the chat open, otherwise one person coming online causes 500 messages. A short delay before showing "offline" prevents flickering in a tunnel.</p>
+<h3 class="toc-item" id="end-to-end-encryption">End-to-end encryption</h3>
+<p>Devices exchange keys (Signal protocol). The server only sees unreadable text: no server-side search, no content checks, and a new device needs its history from another device or an encrypted backup.</p>
+
+<h2 id="6-edge-cases">6. Edge cases</h2>
+<div class="table-wrap"><table>
+<tr><th>What if…</th><th>Answer</th></tr>
+<tr><td>the receiver is offline for a month?</td><td>Messages wait in the store. The client asks for everything after its last <code>seq</code>, page by page.</td></tr>
+<tr><td>the gateway dies?</td><td>Clients reconnect with jitter to another one and catch up.</td></tr>
+<tr><td>the registry says "gateway 2", but the user is gone?</td><td>The push fails → treat as offline: push notification, delete the entry.</td></tr>
+<tr><td>Alice sends the same message twice (retry)?</td><td><code>client_msg_id</code> removes the duplicate.</td></tr>
+<tr><td>two devices of the same user?</td><td>A connection and a sync position <b>per device</b>.</td></tr>
+<tr><td>somebody writes while they have no network?</td><td>Local queue on the phone, sent in order later.</td></tr>
+<tr><td>a member is removed from the group?</td><td>Check membership on sending and reading. They keep old messages, get no new ones.</td></tr>
+<tr><td>a message is deleted "for everyone"?</td><td>A special message that refers to the old one. The clients hide it.</td></tr>
+<tr><td>New Year at midnight?</td><td>Queue in front of the store, presence and typing are switched off first.</td></tr>
+</table></div>
+
+<h2 id="7-follow-up-questions">7. Follow-up questions</h2>
+<details class="sol"><summary>How is Slack different from WhatsApp?</summary>
+<p>Slack stores everything on the server with search and permissions, organised by workspace (natural shard key), with very large channels. WhatsApp is phone to phone, end-to-end encrypted, and the server only needs to keep undelivered messages.</p>
+</details>
+<details class="sol"><summary>WebSocket or polling?</summary>
+<p>WebSocket for the live path. But the source of truth is the store with sequence numbers, so any client can recover via plain HTTP.</p>
+</details>
+
+<h2 id="in-one-minute">In one minute</h2>
+<div class="callout exam"><span class="label">Summary</span>WebSocket gateways + registry, chat service assigns a sequence number per chat, save first and then push, sync by last number, push notification if offline. Hardest points: order, missed messages, big groups.</div>
+
+</article></div></main>
+<script src="assets/js/core.js"></script>
+<script src="assets/js/anim.js"></script>
+<script src="assets/js/anims/cases1.js"></script>
+<script>NCA.mount()</script>
+</body>
+</html>

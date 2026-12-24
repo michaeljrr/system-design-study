@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Data structures for scale · System Design</title>
+<link rel="stylesheet" href="assets/css/style.css">
+<script>try{var t=JSON.parse(localStorage.getItem("sd.theme"));if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+</head>
+<body data-page="structures">
+<main><div class="page-grid"><nav class="toc"></nav><article class="content">
+
+<h1>Data structures for scale</h1>
+<p class="lead">Some problems become impossible at scale with ordinary tables: counting unique visitors among billions, finding places nearby, searching text. For each there is a well-known data structure. You need to know <b>what it does, its catch, and when to name it</b>.</p>
+<div class="meta-row" data-progress></div>
+
+<h2 id="overview">Overview</h2>
+<div class="table-wrap"><table>
+<tr><th>Structure</th><th>Question it answers</th><th>Catch</th><th>Seen in</th></tr>
+<tr><td><b>Bloom filter</b></td><td>Have I seen this?</td><td>False positives, no deleting</td><td>Crawler, LSM stores, CDN</td></tr>
+<tr><td><b>Count-Min Sketch</b></td><td>How often did this appear?</td><td>Overcounts a little</td><td>Trending, heavy users</td></tr>
+<tr><td><b>HyperLogLog</b></td><td>How many different ones?</td><td>~1% error, cannot list them</td><td>Unique visitors</td></tr>
+<tr><td><b>Geohash / quadtree / H3</b></td><td>What is near me?</td><td>Cell borders</td><td>Maps, dating, delivery</td></tr>
+<tr><td><b>Inverted index</b></td><td>Which documents contain this word?</td><td>Lags behind, heavy writes</td><td>Search</td></tr>
+<tr><td><b>Trie</b></td><td>What starts with this?</td><td>Memory, updates</td><td>Autocomplete</td></tr>
+<tr><td><b>Merkle tree</b></td><td>Where do two copies differ?</td><td>Must be updated on writes</td><td>Replica repair, Git</td></tr>
+<tr><td><b>Skip list</b></td><td>Sorted data with fast insert</td><td>Memory for pointers</td><td>Redis sorted sets, memtables</td></tr>
+<tr><td><b>LSM tree / B-tree</b></td><td>How to store on disk?</td><td>See <a href="databases.html#two-storage-engines">databases</a></td><td>Every database</td></tr>
+<tr><td><b>Consistent hashing</b></td><td>Which server has it?</td><td>Needs virtual nodes</td><td><a href="sharding.html#consistent-hashing">Sharding</a></td></tr>
+<tr><td><b>HNSW</b></td><td>Which vectors are similar?</td><td>Approximate, lots of memory</td><td>Semantic search, RAG</td></tr>
+</table></div>
+
+<h2 id="bloom-filter">Bloom filter</h2>
+<div class="anim" id="anim-bloom" data-anim="bloom"></div>
+
+<h2 id="count-min-sketch">Count-Min Sketch</h2>
+<div class="anim" id="anim-count-min" data-anim="count-min"></div>
+
+<h2 id="hyperloglog">HyperLogLog</h2>
+<p>Hash every visitor to random bits, and remember only the <b>longest run of leading zeros</b> seen. A run of 10 zeros happens once in about 1,000 values, so you have probably seen about 1,000 different ones. With many small buckets and an average, 12 KB give an error of about 0.8%, even for billions.</p>
+<p><b>Its superpower is merging:</b> daily sketches combine into a monthly one without counting anybody twice. You cannot do that with plain daily numbers. In Redis: <code>PFADD</code>, <code>PFCOUNT</code>, <code>PFMERGE</code>.</p>
+
+<h2 id="location-geohash-quadtree-h3">Location: geohash, quadtree, H3</h2>
+<div class="anim" id="anim-geohash" data-anim="geohash"></div>
+<div class="table-wrap"><table>
+<tr><th></th><th>Geohash</th><th>Quadtree</th><th>H3 / S2</th></tr>
+<tr><td>Form</td><td>Rectangles, text prefix</td><td>Splits where it is crowded</td><td>Hexagons / cells on a sphere</td></tr>
+<tr><td>Strong at</td><td>Works in any database</td><td>Uneven density</td><td>Even neighbours, areas, surge zones</td></tr>
+<tr><td>Weak at</td><td>Cells are fixed, border problem</td><td>Lives in memory, must be updated</td><td>Needs a library</td></tr>
+</table></div>
+
+<h2 id="text-search-inverted-index">Text search: inverted index</h2>
+<div class="anim" id="anim-inverted-index" data-anim="inverted-index"></div>
+<p>Before indexing: split into words, lower-case, reduce to the stem ("running" → "run"), add synonyms. Typos: search within an edit distance of 1 or 2, or by letter triples (trigrams).</p>
+<p><b>At scale:</b> shard by document. Each query goes to all shards, each returns its top 10, and a coordinator merges them. Keep the search index in sync via CDC, and be able to <b>rebuild it from the database</b> at any time.</p>
+
+<h2 id="prefixes-trie">Prefixes: trie</h2>
+<div class="anim" id="anim-trie" data-anim="trie"></div>
+
+<h2 id="comparing-copies-merkle-tree">Comparing copies: Merkle tree</h2>
+<div class="anim" id="anim-merkle" data-anim="merkle"></div>
+
+<h2 id="sorted-sets-and-leaderboards">Sorted sets and leaderboards</h2>
+<p>A Redis sorted set (hash table + skip list) gives "add score", "top 10" and "my rank" in O(log n). 10 million players fit in about 1 GB. Beyond one machine: split by <b>score range</b> for exact ranks, or give approximate ranks ("top 5%") from a histogram.</p>
+
+<h2 id="interview-questions">Interview questions</h2>
+<details class="sol"><summary>Count the unique visitors per page per day, for a million pages.</summary>
+<p>Exact sets would need huge memory. One HyperLogLog per page and day is at most 12 KB (small ones are stored more compactly), and weekly or monthly numbers come from merging. If billing depends on it, count exactly in a batch job.</p>
+</details>
+<details class="sol"><summary>Find the 10 most frequent items among 1 billion events a day.</summary>
+<p>Exact: partition by item, count per partition, top 10 of each, merge. This is right because each item lives in only one partition. Approximate and live: Count-Min Sketch + heap of the top 100 on each node, merged every few seconds.</p>
+</details>
+<details class="sol"><summary>Why not simply use latitude and longitude with two indexes?</summary>
+<p>The database uses one index, gets a whole strip around the globe, and filters the rest one by one. One-dimensional indexes cannot narrow down two dimensions together. Spatial indexes (R-tree in PostGIS) or cell codes can.</p>
+</details>
+
+</article></div></main>
+<script src="assets/js/core.js"></script>
+<script src="assets/js/anim.js"></script>
+<script src="assets/js/anims/scale.js"></script>
+<script>NCA.mount()</script>
+</body>
+</html>

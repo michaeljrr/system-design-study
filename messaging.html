@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Queues, logs &amp; events · System Design</title>
+<link rel="stylesheet" href="assets/css/style.css">
+<script>try{var t=JSON.parse(localStorage.getItem("sd.theme"));if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+</head>
+<body data-page="messaging">
+<main><div class="page-grid"><nav class="toc"></nav><article class="content">
+
+<h1>Queues, logs &amp; events</h1>
+<p class="lead">Queues and logs let one part of a system hand work to another without waiting. They absorb spikes and isolate failures. In return you must handle duplicates, ordering and delay.</p>
+<div class="meta-row" data-progress></div>
+
+<h2 id="why-put-something-in-between">Why put something in between?</h2>
+<ol>
+<li><b>Speed:</b> the user does not wait for slow work.</li>
+<li><b>Buffer:</b> a spike of 50,000/s waits while workers process 5,000/s.</li>
+<li><b>Isolation:</b> if the email service is down, orders still work.</li>
+<li><b>Fan-out:</b> one event, many independent readers.</li>
+</ol>
+
+<h2 id="the-log-kafka">The log: Kafka</h2>
+<div class="anim" id="anim-kafka" data-anim="kafka"></div>
+<div class="table-wrap"><table>
+<tr><th>Setting or term</th><th>Meaning</th></tr>
+<tr><td><b>Partition key</b></td><td>Decides order <i>and</i> load. Same key = same partition = in order.</td></tr>
+<tr><td><b>Consumer lag</b></td><td>How far behind the readers are. The most important metric.</td></tr>
+<tr><td><b>acks=all</b> with min.insync.replicas=2</td><td>Confirmed only when 2 copies exist: no loss when one broker dies</td></tr>
+<tr><td><b>Retention</b></td><td>Kept for e.g. 7 days, whether read or not. This allows replay.</td></tr>
+<tr><td><b>Compaction</b></td><td>Keep only the newest value per key: a table as a log</td></tr>
+<tr><td><b>Rebalance</b></td><td>Partitions are redistributed when a consumer joins or leaves. Short pause, duplicates possible.</td></tr>
+</table></div>
+<p><a href="decide.html#queue-or-log">Queue or log?</a></p>
+
+<h2 id="delivery-guarantees">Delivery guarantees</h2>
+<div class="table-wrap"><table>
+<tr><th></th><th>How</th><th>Result</th></tr>
+<tr><td>At most once</td><td>Commit, then process</td><td>May lose</td></tr>
+<tr><td><b>At least once</b></td><td>Process, then commit</td><td>May repeat. <b>The default.</b></td></tr>
+<tr><td>Exactly once</td><td>At least once + duplicates have no effect</td><td>What you actually want</td></tr>
+</table></div>
+<div class="callout exam"><span class="label">The right sentence</span>"Exactly-once <i>delivery</i> is impossible over an unreliable network, so I use at-least-once delivery with <b>idempotent consumers</b>." Kafka's transactions give exactly-once <i>processing</i> inside Kafka. As soon as you call a bank or send an email, you need your own check.</div>
+<p><b>Three ways to be idempotent:</b></p>
+<ul>
+<li>A natural one: <code>SET status='PAID'</code> instead of <code>balance += 10</code>.</li>
+<li>Store the processed event ID in the <b>same transaction</b> as the change.</li>
+<li>Pass the ID on to the outside system as an idempotency key.</li>
+</ul>
+
+<h2 id="when-processing-fails">When processing fails</h2>
+<div class="anim" id="anim-dlq" data-anim="dlq"></div>
+
+<h2 id="ordering">Ordering</h2>
+<ul>
+<li>Global order means one partition and one reader: slow. Nearly always <b>order per key</b> is enough (per user, per order).</li>
+<li>A retry queue breaks the order. If order matters, stop only <i>that key</i> and let the others continue.</li>
+<li>Put a version in the event, so the consumer can ignore older ones: "update only if version is greater".</li>
+</ul>
+
+<h2 id="too-much-work-backpressure">Too much work: backpressure</h2>
+<p>If work arrives faster than it is done, the queue grows until something breaks. A queue does not add capacity, it only buys time. Options: add workers (up to the number of partitions), <b>limit the queue length and refuse new work</b> (<code>429</code>), drop unimportant work, process in batches, or let consumers pull at their own speed.</p>
+<p><b>Edge case:</b> after a 2-hour outage you have 2 hours of backlog. If capacity is only 10% above the normal load, catching up takes <b>20 hours</b>. Plan spare capacity, or skip things nobody needs any more (an expired login code).</p>
+
+<h2 id="events-as-architecture">Events as architecture</h2>
+<div class="anim" id="anim-cqrs" data-anim="cqrs"></div>
+<p><b>Event sourcing</b> goes further: store only the events ("money added", "money withdrawn") and compute the state from them. You get a full history and can rebuild any view. Cost: old event formats live for ever, and you need snapshots. It suits ledgers, not a simple settings page.</p>
+<p>How to publish events safely together with a database change: the <a href="transactions.html#anim-outbox">outbox pattern</a>.</p>
+
+<h2 id="interview-questions">Interview questions</h2>
+<details class="sol"><summary>Consumers are falling behind. What do you do?</summary>
+<p>Look first: is one partition behind (hot key, poison message) or all of them? If all: is processing slow because of the database it writes to? Then batch the writes. Otherwise add consumers up to the number of partitions. More partitions are possible, but they change which key goes where, so order breaks once.</p>
+</details>
+<details class="sol"><summary>Kafka or RabbitMQ / SQS?</summary>
+<p>Independent jobs, retry per message, priorities, delays → queue. Many consumers of the same events, replay, order per key, very high volume → log. For a simple job at small scale, a database table with <code>SKIP LOCKED</code> is also a fine answer.</p>
+</details>
+<details class="sol"><summary>How do you run something exactly 30 minutes later?</summary>
+<p>Small delays: SQS delay (up to 15 minutes) or a broker with delayed messages. In general: a table with <code>run_at</code>, an index on it, and a poller; or a Redis sorted set scored by time. See the <a href="job-scheduler.html">job scheduler</a>.</p>
+</details>
+
+</article></div></main>
+<script src="assets/js/core.js"></script>
+<script src="assets/js/anim.js"></script>
+<script src="assets/js/anims/data2.js"></script>
+<script>NCA.mount()</script>
+</body>
+</html>

@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ML &amp; LLM systems · System Design</title>
+<link rel="stylesheet" href="assets/css/style.css">
+<script>try{var t=JSON.parse(localStorage.getItem("sd.theme"));if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+</head>
+<body data-page="ml-systems">
+<main><div class="page-grid"><nav class="toc"></nav><article class="content">
+
+<h1>ML &amp; LLM systems</h1>
+<p class="lead">ML and LLM questions are now common, even in general system design rounds. You are not asked for formulas, but for the <b>system around the model</b>: data, latency, cost, evaluation, and what happens when the model is wrong.</p>
+<div class="meta-row" data-progress></div>
+
+<h2 id="a-framework-for-ml-design">A framework for ML design</h2>
+<ol>
+<li><b>Goal:</b> which business number should move? (watch time, fraud loss)</li>
+<li><b>Turn it into an ML task:</b> classify, rank, generate? What are the labels?</li>
+<li><b>Data:</b> where from, how fresh, how biased?</li>
+<li><b>Features and model:</b> start with a simple baseline.</li>
+<li><b>Evaluate</b> offline (AUC, precision/recall, NDCG), then online with an <b>A/B test</b>.</li>
+<li><b>Serve:</b> batch in advance, or live? How many ms?</li>
+<li><b>Watch:</b> data drift, quality, feedback loops. Retrain.</li>
+</ol>
+<div class="callout warn"><span class="label">Say it unasked</span>"Do we need ML at all? I'd launch with a rule or 'most popular', and use that as the baseline to beat."</div>
+
+<h2 id="recommendation-and-ranking">Recommendation and ranking</h2>
+<div class="anim" id="anim-recsys" data-anim="recsys"></div>
+<div class="table-wrap"><table>
+<tr><th>Edge case</th><th>Answer</th></tr>
+<tr><td>New user (<b>cold start</b>)</td><td>Popular items by country, ask for interests, learn within the session</td></tr>
+<tr><td>New item</td><td>Content-based features, reserve a small share of slots for exploration</td></tr>
+<tr><td><b>Feedback loop</b></td><td>The model only learns from what it showed: mix in some random items</td></tr>
+<tr><td>Position bias</td><td>Top items get clicks because they are on top: feed the position into training, fix it when serving</td></tr>
+<tr><td>Clickbait wins</td><td>Optimise several goals: watch time, likes, "not interested"</td></tr>
+<tr><td>Drift</td><td>Monitor input distributions, retrain regularly, keep the old model for rollback</td></tr>
+</table></div>
+
+<h2 id="serving-models">Serving models</h2>
+<div class="table-wrap"><table>
+<tr><th></th><th>Batch</th><th>Online</th></tr>
+<tr><td>When</td><td>Every night, results in a table</td><td>On each request</td></tr>
+<tr><td>Good for</td><td>"Recommended for you" emails</td><td>Search, fraud, feed</td></tr>
+<tr><td>Weakness</td><td>Old, computes for inactive users</td><td>Latency, peaks, needs live features</td></tr>
+</table></div>
+<p><b>Rolling out a model:</b> <i>shadow</i> (runs along, results ignored) → <i>canary</i> → <i>A/B test</i> → 100%.</p>
+
+<h2 id="llm-applications">LLM applications</h2>
+<h3 class="toc-item" id="rag">RAG</h3>
+<div class="anim" id="anim-rag" data-anim="rag"></div>
+<p><b>When which?</b> Prompting first. RAG when the model lacks <i>knowledge</i> (your documents, fresh facts). Fine-tuning when it lacks <i>behaviour</i> (style, format, a narrow task). They can be combined.</p>
+<h3 class="toc-item" id="serving-an-llm">Serving an LLM</h3>
+<div class="anim" id="anim-llm-batching" data-anim="llm-batching"></div>
+<div class="table-wrap"><table>
+<tr><th>Term</th><th>Meaning</th><th>Lever</th></tr>
+<tr><td><b>TTFT</b></td><td>Time to first token: how fast it <i>feels</i></td><td>Shorter prompt, prompt caching, enough capacity</td></tr>
+<tr><td><b>Tokens per second</b></td><td>Reading speed</td><td>Smaller or quantised model, speculative decoding</td></tr>
+<tr><td><b>KV cache</b></td><td>Memory of the text so far, on the GPU. Limits how many run together.</td><td>Paged memory, shared prefixes</td></tr>
+<tr><td><b>Prefill / decode</b></td><td>Reading the prompt (compute-bound) / writing (memory-bound)</td><td>Run on separate machines</td></tr>
+</table></div>
+<h3 class="toc-item" id="design-a-chatgpt-like-service">Design: a ChatGPT-like service</h3>
+<ul>
+<li><b>Flow:</b> client → gateway (login, limits by <b>tokens</b>, not requests) → chat service → loads the history → model router → GPU workers → SSE stream back.</li>
+<li><b>History:</b> stored by conversation ID. It grows, so keep the last messages and <b>summarise</b> the older ones to stay within the context limit.</li>
+<li><b>Long queue:</b> GPUs cannot be added in seconds. So queue with priorities (paying users first), show the wait, fall back to a smaller model.</li>
+<li><b>Browser closes in the middle:</b> cancel the generation, or finish and store it. Decide consciously: GPU time costs money.</li>
+<li><b>GPU worker dies mid-answer:</b> start again with prompt + the text already produced.</li>
+<li><b>Save money:</b> prompt caching, small models for easy questions, limits on output length.</li>
+<li><b>Safety:</b> filter input and output. Tools run with the <i>user's</i> rights, in a sandbox. Risky actions need confirmation.</li>
+</ul>
+<h3 class="toc-item" id="agents">Agents</h3>
+<p>A loop: the model picks a tool → your code runs it → the result goes back to the model. Needs a step and cost limit, saved state so that it can continue after a crash, idempotent tools, and a full log. Text from web pages or documents may contain hostile instructions (<b>prompt injection</b>), so separate reading untrusted content from acting with privileges.</p>
+<h3 class="toc-item" id="how-do-you-know-that-it-is-good">How do you know that it is good?</h3>
+<p>A fixed set of test questions with expected answers, checked on every change. Judged by rules, by humans on a sample, and by another model (calibrated against the humans). In production: thumbs, "regenerate" clicks, share of answers with a source.</p>
+
+<h2 id="vector-search">Vector search</h2>
+<p>Finding the exact nearest vector means comparing with all of them. <b>HNSW</b> builds a graph with shortcuts and finds ~95–99% of the true neighbours in milliseconds, but needs much memory. <b>IVF</b> groups vectors and searches only the nearest groups; with compression (PQ) it needs far less. <i>Edge case:</i> a filter such as "only my documents" after the search may leave no results. Filter during the search, or keep an index per tenant.</p>
+
+<h2 id="interview-questions">Interview questions</h2>
+<details class="sol"><summary>Design fraud detection for card payments.</summary>
+<p>Decision within ~100 ms, inline. Live features (payments of this card in the last 5 minutes, distance to the last one) from a stream job in a feature store. Rules + gradient-boosted trees. Three results: allow, extra check (3-D Secure), block. Labels arrive weeks later as chargebacks. Very unbalanced data: judge by precision/recall and money saved, not accuracy. If the model times out: fall back to rules.</p>
+</details>
+<details class="sol"><summary>Your new model is better offline but worse in the A/B test. Why?</summary>
+<p>Training-serving skew (features computed differently), future data leaked into training, the offline metric does not match the business goal, position bias, or the extra latency drove users away. Log the live features and compare them with the training ones.</p>
+</details>
+<details class="sol"><summary>The LLM invents facts. What do you do?</summary>
+<p>Give it sources (RAG) and require citations, allow "I don't know", check claims against the sources in a second step, low temperature for factual tasks, and show the sources to the user. You reduce it but do not remove it, so for critical uses a person decides.</p>
+</details>
+
+</article></div></main>
+<script src="assets/js/core.js"></script>
+<script src="assets/js/anim.js"></script>
+<script src="assets/js/anims/scale.js"></script>
+<script>NCA.mount()</script>
+</body>
+</html>

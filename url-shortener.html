@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>URL shortener · System Design</title>
+<link rel="stylesheet" href="assets/css/style.css">
+<script>try{var t=JSON.parse(localStorage.getItem("sd.theme"));if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+</head>
+<body data-page="url-shortener">
+<main><div class="page-grid"><nav class="toc"></nav><article class="content">
+
+<h1>URL shortener</h1>
+<p class="lead">Turn a long URL into a short one, and redirect everyone who opens it. The most common warm-up question: easy to start, with real depth in ID generation and caching.</p>
+<div class="meta-row" data-progress></div>
+
+<h2 id="1-requirements">1. Requirements</h2>
+<p><b>Features:</b> create a short link (optional own alias, optional expiry), redirect. <i>Left out:</i> user accounts, detailed analytics.</p>
+<p><b>Qualities:</b> redirects under 100 ms, very available (a dead link harms others' websites), codes are unique and never reused, many more reads than writes (100 : 1 or more).</p>
+<div class="callout tip"><span class="label">A question that changes the design</span>"Do you need click statistics?" It decides between a 301 and a 302 redirect.</div>
+
+<h2 id="2-numbers">2. Numbers</h2>
+<p>100 million new links a month ≈ <b>40 per second</b>. Reads at 100 : 1 ≈ <b>4,000/s</b>, peak 20,000/s. Storage: 500 bytes × 100M × 12 × 5 years = <b>3 TB</b>.</p>
+<p><b>Conclusion:</b> writes are trivial, reads belong in a cache, the data would nearly fit on one machine.</p>
+
+<h2 id="3-api-and-data">3. API and data</h2>
+<pre><code>
+POST /v1/urls   {long_url, alias?, expires_at?}   → 201 {short_url}
+GET  /{code}                                      → 302 Location: long_url  (404 unknown, 410 expired)
+
+urls: code (PK) | long_url | user_id | created_at | expires_at
+</code></pre>
+<p>The only query is "get by primary key", so a key-value store (DynamoDB) or sharded SQL both work.</p>
+
+<h2 id="4-design">4. Design</h2>
+<div class="anim" id="anim-url-design" data-anim="url-design"></div>
+
+<h2 id="5-deep-dives">5. Deep dives</h2>
+<h3 class="toc-item" id="how-to-create-the-code">How to create the code</h3>
+<div class="anim" id="anim-base62" data-anim="base62"></div>
+<div class="table-wrap"><table>
+<tr><th>Method</th><th>Good</th><th>Bad</th></tr>
+<tr><td>Hash of the URL, first 7 characters</td><td>Same URL, same code</td><td><b>Collisions</b>: check and retry on each write</td></tr>
+<tr><td>Random 7 characters</td><td>Not guessable</td><td>Check for collisions (rare at first, more later)</td></tr>
+<tr><td><b>Counter + base 62</b></td><td>Never collides</td><td>Guessable; the counter must be distributed</td></tr>
+<tr><td>Pre-made keys in a table</td><td>Simple at run time</td><td>One more system; two servers must not take the same key</td></tr>
+</table></div>
+<p><b>Recommendation:</b> counter with <b>blocks</b>: each server fetches 1,000 numbers at a time. If a server dies, up to 1,000 numbers are lost, which does not matter with 3.5 trillion. Against guessing: scramble the number with a reversible function (e.g. multiply by a large odd number modulo 2ⁿ, or a Feistel cipher).</p>
+<h3 class="toc-item" id="301-or-302">301 or 302?</h3>
+<div class="table-wrap"><table>
+<tr><th></th><th>301 permanent</th><th>302 temporary</th></tr>
+<tr><td>Browser</td><td>Remembers it, does not ask again</td><td>Asks us every time</td></tr>
+<tr><td>Load</td><td>Less</td><td>More</td></tr>
+<tr><td>Statistics, changing or blocking a link</td><td>Impossible for those who have it cached</td><td>Possible</td></tr>
+</table></div>
+<h3 class="toc-item" id="making-redirects-fast">Making redirects fast</h3>
+<p>Cache-aside in Redis (20% of the links get most of the clicks). For global speed, answer directly at the CDN edge with a short TTL. A link never changes, so invalidation is easy: only on deletion or a block.</p>
+
+<h2 id="6-edge-cases">6. Edge cases</h2>
+<div class="table-wrap"><table>
+<tr><th>What if…</th><th>Answer</th></tr>
+<tr><td>two people want the same alias at once?</td><td>Insert with a unique key. One gets <code>409</code>.</td></tr>
+<tr><td>the same long URL is shortened twice?</td><td>Allow it: two codes. Otherwise you need a second index on the URL's hash.</td></tr>
+<tr><td>the short link points to itself?</td><td>Reject our own domain, or it loops endlessly.</td></tr>
+<tr><td>links lead to malware?</td><td>Check against a blocklist when creating <b>and</b> again later. Warning page.</td></tr>
+<tr><td>somebody tries all codes?</td><td>Scramble the codes, rate limit 404s per IP.</td></tr>
+<tr><td>a link has expired?</td><td>Check <code>expires_at</code> on reading (<code>410</code>), clean up later in the background. Cache TTL ≤ time left.</td></tr>
+<tr><td>one link goes viral?</td><td>CDN or a local cache in each server.</td></tr>
+<tr><td>own aliases collide with generated codes?</td><td>Different length or a reserved prefix.</td></tr>
+<tr><td>unknown codes are requested in masses?</td><td>Cache "not found" for a short time.</td></tr>
+</table></div>
+
+<h2 id="7-follow-up-questions">7. Follow-up questions</h2>
+<details class="sol"><summary>How would you add click statistics?</summary>
+<p>The redirect puts an event on a queue and answers at once. A stream job counts per link and minute into an analytics store. If the queue is down, we lose statistics but never a redirect.</p>
+</details>
+<details class="sol"><summary>Can it work in several regions?</summary>
+<p>Yes, easily: records never change. Give each region its own number ranges, so that it can create links alone. Replicate asynchronously. If a brand-new link is not found locally, ask the home region before answering 404.</p>
+</details>
+
+<h2 id="in-one-minute">In one minute</h2>
+<div class="callout exam"><span class="label">Summary</span>Counter blocks + base 62 for unique codes, key-value store sharded by code, cache and CDN for reads, 302 for statistics, click events through a queue. Hardest points: distributed counter, viral links, abuse.</div>
+
+</article></div></main>
+<script src="assets/js/core.js"></script>
+<script src="assets/js/anim.js"></script>
+<script src="assets/js/anims/cases1.js"></script>
+<script>NCA.mount()</script>
+</body>
+</html>

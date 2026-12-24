@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Networking, load balancing &amp; CDNs · System Design</title>
+<link rel="stylesheet" href="assets/css/style.css">
+<script>try{var t=JSON.parse(localStorage.getItem("sd.theme"));if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+</head>
+<body data-page="networking">
+<main><div class="page-grid"><nav class="toc"></nav><article class="content">
+
+<h1>Networking, load balancing &amp; CDNs</h1>
+<p class="lead">Every design begins with a request travelling from a user to a server. This page covers that journey: names, connections, load balancers and copies near the user.</p>
+<div class="meta-row" data-progress></div>
+
+<h2 id="from-url-to-response">From URL to response</h2>
+<div class="anim" id="anim-page-load" data-anim="page-load"></div>
+<p><b>What to take into a design:</b> each new connection costs 2 to 3 round trips before the first byte. So reuse connections, end TLS near the user, and avoid chains of calls.</p>
+
+<h2 id="tcp-udp-and-the-http-versions">TCP, UDP and the HTTP versions</h2>
+<div class="table-wrap"><table>
+<tr><th></th><th>TCP</th><th>UDP</th></tr>
+<tr><td>Guarantees</td><td>Delivery and order</td><td>None</td></tr>
+<tr><td>Cost</td><td>Handshake, retransmits block what follows</td><td>Almost nothing</td></tr>
+<tr><td>Use for</td><td>Web, APIs, databases</td><td>Calls, live video, games, DNS</td></tr>
+</table></div>
+<div class="table-wrap"><table>
+<tr><th>HTTP</th><th>What changed</th><th>Remaining problem</th></tr>
+<tr><td><b>1.1</b></td><td>Keeps connections open</td><td>One request at a time per connection, so browsers open 6</td></tr>
+<tr><td><b>2</b></td><td>Many requests share one connection, compressed headers</td><td>One lost TCP packet blocks all of them</td></tr>
+<tr><td><b>3</b></td><td>Runs on QUIC over UDP, faster handshake, survives a change of network</td><td>Some networks block UDP, so keep HTTP/2 as fallback</td></tr>
+</table></div>
+<div class="callout tip"><span class="label">gRPC gotcha</span>gRPC keeps one long HTTP/2 connection. An L4 balancer then sends <i>all</i> requests to one server. Use an L7 balancer or client-side balancing.</div>
+
+<h2 id="load-balancing">Load balancing</h2>
+<h3 class="toc-item" id="l4-or-l7">L4 or L7</h3>
+<div class="table-wrap"><table>
+<tr><th></th><th>L4 (transport)</th><th>L7 (application)</th></tr>
+<tr><td>Sees</td><td>IP and port</td><td>URL, headers, cookies</td></tr>
+<tr><td>Can do</td><td>Forward packets very fast</td><td>Route <code>/api</code> and <code>/img</code> differently, end TLS, retry, limit</td></tr>
+<tr><td>Use for</td><td>Extreme throughput, any protocol, WebSockets</td><td>Almost all web traffic</td></tr>
+</table></div>
+<h3 class="toc-item" id="choosing-a-server">Choosing a server</h3>
+<div class="anim" id="anim-lb-algos" data-anim="lb-algos"></div>
+<div class="table-wrap"><table>
+<tr><th>Algorithm</th><th>Use when</th></tr>
+<tr><td>Round robin (weighted)</td><td>Requests are alike (servers differ in size)</td></tr>
+<tr><td>Least connections</td><td>Request times vary, long connections</td></tr>
+<tr><td>Two random choices, take the less busy</td><td>Many balancers without shared state. Almost as good as the best.</td></tr>
+<tr><td>Hash of user or key</td><td>The same user should reach the same server (local cache)</td></tr>
+</table></div>
+<div class="callout warn"><span class="label">Sticky sessions</span>Binding a user to a server loses the session when it dies, and makes scaling uneven. Keep servers stateless and put sessions in a shared store.</div>
+<h3 class="toc-item" id="health-checks-and-failover">Health checks and failover</h3>
+<div class="anim" id="anim-health-check" data-anim="health-check"></div>
+<p><b>Edge case: the health check that kills everything.</b> If <code>/health</code> also tests the database, a short database problem makes <i>all</i> servers "unhealthy", and the balancer removes all of them. Keep the check shallow ("can I serve?"). Good balancers also <b>fail open</b>: if everybody looks dead, they send traffic to all.</p>
+
+<h2 id="cdn">CDN</h2>
+<div class="anim" id="anim-cdn-pull" data-anim="cdn-pull"></div>
+<div class="table-wrap"><table>
+<tr><th></th><th>Pull</th><th>Push</th></tr>
+<tr><td>How</td><td>Fetches on the first miss</td><td>You upload in advance</td></tr>
+<tr><td>Good for</td><td>Most websites</td><td>Big releases, known hot content</td></tr>
+<tr><td>Risk</td><td>First visitor is slow, miss storm</td><td>Paying for things nobody opens</td></tr>
+</table></div>
+<p><b>What can be cached?</b> Anything identical for many users. Private pages: <code>Cache-Control: private, no-store</code>. A classic incident is a CDN caching <code>/account</code> for user A and showing it to user B, because the cache key ignored the cookie.</p>
+<p>Useful headers: <code>max-age</code> (browser), <code>s-maxage</code> (CDN), <code>ETag</code> with <code>If-None-Match</code> (answer 304 if unchanged), <code>stale-while-revalidate</code> (serve old, refresh behind the scenes).</p>
+
+<h2 id="dns">DNS</h2>
+<ul>
+<li>Maps names to addresses, and answers are cached for the TTL.</li>
+<li><b>GeoDNS</b> gives each region a different address. <b>Anycast</b> gives everyone the same address and lets the network find the closest site.</li>
+<li><b>Edge case:</b> failover by DNS is slow, because some resolvers ignore a short TTL. For fast failover use anycast or a floating IP.</li>
+</ul>
+
+<h2 id="forward-proxy-reverse-proxy-api-gateway">Forward proxy, reverse proxy, API gateway</h2>
+<div class="table-wrap"><table>
+<tr><th></th><th>Stands in front of</th><th>Job</th></tr>
+<tr><td>Forward proxy</td><td>Clients</td><td>Company filter, privacy</td></tr>
+<tr><td>Reverse proxy (nginx)</td><td>Servers</td><td>TLS, compression, caching, balancing</td></tr>
+<tr><td>API gateway</td><td>Your services</td><td>Reverse proxy + login check, rate limits, routing, versions</td></tr>
+</table></div>
+
+<h2 id="interview-questions">Interview questions</h2>
+<details class="sol"><summary>Your load balancer: is it not a single point of failure?</summary>
+<p>It would be. So run at least two, in different zones. Either active-passive with a floating IP that moves on failure, or active-active with several addresses in DNS or anycast. Managed cloud balancers do it for you, but say that you know it.</p>
+</details>
+<details class="sol"><summary>Users in Australia say the site is slow, but the servers are in Virginia and idle. What do you do?</summary>
+<p>Latency is distance here: about 200 ms per round trip, and a page needs many. In order: (1) CDN for static files, (2) end TCP and TLS at the edge and keep warm connections to the origin, (3) fewer round trips: combine calls, HTTP/3, (4) cache API responses at the edge if they are not personal, (5) read replica in Sydney, (6) full second region only if writes must be fast too.</p>
+</details>
+<details class="sol"><summary>How would you handle 1 million WebSocket connections?</summary>
+<p>Gateways that do nothing but hold connections, for example 10 to 20 servers with 50,000 to 100,000 each. L4 balancer with least connections. A registry that maps user → gateway. Tune file descriptors and memory per connection. When deploying, drain slowly, and make clients reconnect with random delay.</p>
+</details>
+
+</article></div></main>
+<script src="assets/js/core.js"></script>
+<script src="assets/js/anim.js"></script>
+<script src="assets/js/anims/basics.js"></script>
+<script>NCA.mount()</script>
+</body>
+</html>

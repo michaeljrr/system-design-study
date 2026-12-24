@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Back-of-the-envelope estimation · System Design</title>
+<link rel="stylesheet" href="assets/css/style.css">
+<script>try{var t=JSON.parse(localStorage.getItem("sd.theme"));if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+</head>
+<body data-page="estimation">
+<main><div class="page-grid"><nav class="toc"></nav><article class="content">
+
+<h1>Back-of-the-envelope estimation</h1>
+<p class="lead">Estimates are there to make <b>decisions</b>: one database or fifty? Does it fit in memory? You need to be right within a factor of about 3, not to three decimals. Round hard and say the conclusion.</p>
+<div class="meta-row" data-progress></div>
+
+<h2 id="the-numbers-to-remember">The numbers to remember</h2>
+<div class="anim" id="anim-latency-bars" data-anim="latency-bars"></div>
+<div class="table-wrap"><table>
+<tr><th>Operation</th><th>Time</th><th>Remember as</th></tr>
+<tr><td>L1 cache</td><td>1 ns</td><td>–</td></tr>
+<tr><td>RAM</td><td>100 ns</td><td>baseline</td></tr>
+<tr><td>SSD random read</td><td>~100 µs</td><td>1,000 × RAM</td></tr>
+<tr><td>Same-datacentre round trip</td><td>~0.5 ms</td><td>a Redis call</td></tr>
+<tr><td>Read 1 MB from SSD</td><td>~1 ms (faster on modern NVMe)</td><td>–</td></tr>
+<tr><td>Simple indexed DB query</td><td>1 to 10 ms</td><td>–</td></tr>
+<tr><td>HDD seek</td><td>~10 ms</td><td>100 per second</td></tr>
+<tr><td>Across a continent</td><td>~50 to 80 ms</td><td>–</td></tr>
+<tr><td>Across an ocean</td><td>~150 to 250 ms</td><td>speed of light</td></tr>
+</table></div>
+<h3 class="toc-item" id="size-and-time">Size and time</h3>
+<div class="table-wrap"><table>
+<tr><th>Power</th><th>Name</th><th>Bytes</th><th>Example</th></tr>
+<tr><td>10³</td><td>thousand</td><td>KB</td><td>a short text post with metadata: 0.5 to 1 KB</td></tr>
+<tr><td>10⁶</td><td>million</td><td>MB</td><td>a photo: 0.2 to 2 MB</td></tr>
+<tr><td>10⁹</td><td>billion</td><td>GB</td><td>1 hour of HD video: 1 to 3 GB</td></tr>
+<tr><td>10¹²</td><td>trillion</td><td>TB</td><td>one large SSD: a few TB</td></tr>
+<tr><td>10¹⁵</td><td>–</td><td>PB</td><td>"we need an object store"</td></tr>
+</table></div>
+<div class="callout tip"><span class="label">The two shortcuts</span>A day has <b>86,400 ≈ 10⁵ seconds</b>. So <b>1 million per day ≈ 12 per second</b>, and 1 billion per day ≈ 12,000 per second.</div>
+<h3 class="toc-item" id="what-one-machine-can-do">What one machine can do</h3>
+<p>Rough values for a decent server. They depend heavily on the workload, so say "roughly".</p>
+<div class="table-wrap"><table>
+<tr><th>Component</th><th>Roughly</th></tr>
+<tr><td>App server, simple requests</td><td>1,000 to 10,000 requests/s</td></tr>
+<tr><td>PostgreSQL / MySQL, simple indexed reads</td><td>10,000 to 50,000/s</td></tr>
+<tr><td>PostgreSQL / MySQL, writes</td><td>1,000 to 10,000/s</td></tr>
+<tr><td>Redis, one node</td><td>~100,000 operations/s</td></tr>
+<tr><td>Kafka, one broker</td><td>hundreds of MB/s, 100,000s of small messages/s</td></tr>
+<tr><td>Idle WebSockets per server</td><td>100,000 to 1 million, limited by memory</td></tr>
+<tr><td>Data in one relational DB before it hurts</td><td>a few TB</td></tr>
+</table></div>
+
+<h2 id="the-four-formulas">The four formulas</h2>
+<div class="formula">QPS = daily users × actions per user ÷ 86,400
+<p>Peak QPS = QPS × 2 to 5</p>
+<p>Storage = items per day × size × days kept × copies</p>
+<p>Bandwidth = QPS × response size × 8 (bits)</div></p>
+<p>And two that people forget:</p>
+<ul>
+<li><b>Cache size:</b> hot data usually follows 80/20. Caching 20% of a day's reads often gives 80% or more hits.</li>
+<li><b>Little's law:</b> requests in progress = arrival rate × time each takes. 1,000 requests/s × 0.2 s = <b>200 at once</b>, so 200 threads or connections. If latency doubles, so does that number.</li>
+</ul>
+
+<h2 id="a-worked-example">A worked example</h2>
+<div class="anim" id="anim-estimate-twitter" data-anim="estimate-twitter"></div>
+
+<h2 id="try-your-own">Try your own</h2>
+<div class="lab" data-lab="capacity"></div>
+
+<h2 id="turning-a-number-into-a-decision">Turning a number into a decision</h2>
+<div class="table-wrap"><table>
+<tr><th>If you get…</th><th>Say…</th></tr>
+<tr><td>&lt; 1,000 QPS, &lt; 1 TB</td><td>"One primary with a replica is enough. No sharding."</td></tr>
+<tr><td>10,000+ reads/s of repeated data</td><td>"Cache in front, plus read replicas."</td></tr>
+<tr><td>10,000+ writes/s sustained</td><td>"Shard, or use a write-optimised store (LSM), or batch through a log."</td></tr>
+<tr><td>Tens of TB or more</td><td>"Shard, and move old data to cheap storage."</td></tr>
+<tr><td>Any images or video</td><td>"Object store and CDN, never the database."</td></tr>
+<tr><td>Peak 10 × average</td><td>"Queue what can wait, autoscale the rest."</td></tr>
+<tr><td>Fits in 100 GB</td><td>"It fits in the memory of one machine. That simplifies a lot."</td></tr>
+</table></div>
+<div class="callout warn"><span class="label">Don't</span>Spend 10 minutes on arithmetic. If the interviewer says "assume big scale", state one or two numbers and move on.</div>
+
+</article></div></main>
+<script src="assets/js/core.js"></script>
+<script src="assets/js/anim.js"></script>
+<script src="assets/js/anims/basics.js"></script>
+<script>NCA.mount()</script>
+<script src="assets/js/data/extra.js"></script>
+<script src="assets/js/labs.js"></script>
+</body>
+</html>

@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reliability &amp; failure handling · System Design</title>
+<link rel="stylesheet" href="assets/css/style.css">
+<script>try{var t=JSON.parse(localStorage.getItem("sd.theme"));if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+</head>
+<body data-page="reliability">
+<main><div class="page-grid"><nav class="toc"></nav><article class="content">
+
+<h1>Reliability &amp; failure handling</h1>
+<p class="lead">At scale something is always broken: a disk, a network link, a deploy. Reliable systems are not those in which nothing fails, but those in which a failure stays <b>small</b>. For senior roles, this is the page that makes the difference.</p>
+<div class="meta-row" data-progress></div>
+
+<h2 id="the-language-of-reliability">The language of reliability</h2>
+<div class="table-wrap"><table>
+<tr><th>Availability</th><th>Down per year</th><th>Down per month</th></tr>
+<tr><td>99%</td><td>3.7 days</td><td>7.3 hours</td></tr>
+<tr><td>99.9%</td><td>8.8 hours</td><td>44 minutes</td></tr>
+<tr><td>99.99%</td><td>53 minutes</td><td>4.4 minutes</td></tr>
+<tr><td>99.999%</td><td>5.3 minutes</td><td>26 seconds</td></tr>
+</table></div>
+<ul>
+<li><b>SLI:</b> what you measure (share of requests under 300 ms).</li>
+<li><b>SLO:</b> your internal goal (99.9% of them).</li>
+<li><b>SLA:</b> the contract, with a penalty. Looser than the SLO.</li>
+<li><b>Error budget:</b> 100% − SLO. If it is used up, stop launching and fix stability.</li>
+</ul>
+<div class="anim" id="anim-availability" data-anim="availability"></div>
+<div class="lab" data-lab="avail"></div>
+
+<h2 id="percentiles-not-averages">Percentiles, not averages</h2>
+<p>An average hides pain. <b>p99 = 2 s</b> means that 1 in 100 requests takes longer than 2 s. And if one page makes 100 calls in parallel, then 63% of the pages hit at least one such slow call (1 − 0.99¹⁰⁰). This is <b>tail latency amplification</b>. Remedy: fewer calls, time limits with partial results, and <b>hedged requests</b> (after the p95 time, ask a second replica and take the faster answer).</p>
+
+<h2 id="the-toolbox">The toolbox</h2>
+<h3 class="toc-item" id="timeouts">Timeouts</h3>
+<p>Every network call needs one. No timeout means "wait for ever". Set it slightly above the p99 of the called service, and make the total smaller than what your caller allows. Pass on the remaining time (<b>deadline</b>), so nobody works on an answer that nobody is waiting for.</p>
+<h3 class="toc-item" id="retries-with-backoff-and-jitter">Retries with backoff and jitter</h3>
+<div class="anim" id="anim-backoff" data-anim="backoff"></div>
+<div class="table-wrap"><table>
+<tr><th>Retry</th><th>Do not retry</th></tr>
+<tr><td>Timeout (if idempotent), 503, 429 after <code>Retry-After</code>, connection refused</td><td>400, 401, 403, 404, 422: the answer will not change</td></tr>
+</table></div>
+<h3 class="toc-item" id="circuit-breaker">Circuit breaker</h3>
+<div class="anim" id="anim-circuit-breaker" data-anim="circuit-breaker"></div>
+<h3 class="toc-item" id="bulkheads-and-graceful-degradation">Bulkheads and graceful degradation</h3>
+<div class="anim" id="anim-cascade" data-anim="cascade"></div>
+<h3 class="toc-item" id="load-shedding">Load shedding</h3>
+<p>At 120% load, a system that accepts everything gets slow for <i>everybody</i>, and users retry. It is better to refuse 20% at once and serve 80% well. Refuse the unimportant first: background sync before search, search before payment. Drop the <b>oldest</b> waiting requests, because their users have already left.</p>
+<h3 class="toc-item" id="rate-limiting">Rate limiting</h3>
+<p>Protects against abuse and noisy neighbours: see <a href="rate-limiter.html">rate limiter</a>.</p>
+
+<h2 id="redundancy">Redundancy</h2>
+<div class="table-wrap"><table>
+<tr><th></th><th>Active-passive</th><th>Active-active</th></tr>
+<tr><td>Idea</td><td>A spare waits</td><td>All work</td></tr>
+<tr><td>Failover</td><td>Seconds to minutes</td><td>Hardly noticeable</td></tr>
+<tr><td>Danger</td><td>The spare has never been tested</td><td>Conflicts, and the rest must carry the load</td></tr>
+</table></div>
+<p><b>N+1:</b> if you need 4 servers at the peak, run 5. Over 3 zones, each should be able to lose one: 6 servers, 2 per zone.</p>
+
+<h2 id="disaster-recovery">Disaster recovery</h2>
+<div class="anim" id="anim-multi-region" data-anim="multi-region"></div>
+<div class="table-wrap"><table>
+<tr><th>Strategy</th><th>RTO</th><th>RPO</th><th>Cost</th></tr>
+<tr><td>Backup and restore</td><td>Hours</td><td>Hours</td><td>Low</td></tr>
+<tr><td>Pilot light (only the DB runs)</td><td>Tens of minutes</td><td>Minutes</td><td>Low to medium</td></tr>
+<tr><td>Warm standby (small copy runs)</td><td>Minutes</td><td>Seconds</td><td>Medium</td></tr>
+<tr><td>Active-active</td><td>About zero</td><td>About zero</td><td>High, conflicts</td></tr>
+</table></div>
+<p><b>Cells:</b> split users into independent copies of the whole system, for example 20 cells with 5% each. A bad deploy or a poison request then hits 5% instead of everyone. This limits the <b>blast radius</b>.</p>
+
+<h2 id="failures-that-surprise-people">Failures that surprise people</h2>
+<div class="table-wrap"><table>
+<tr><th>Failure</th><th>Why it hurts</th><th>Defence</th></tr>
+<tr><td><b>Grey failure</b></td><td>Server answers health checks, but is 100× slower</td><td>Watch latency per server, eject outliers</td></tr>
+<tr><td><b>Metastable failure</b></td><td>The trigger is gone, but retries keep the system down</td><td>Shed load, cut off retries, let traffic back slowly</td></tr>
+<tr><td><b>Thundering herd</b></td><td>Everyone reconnects or refreshes together</td><td>Jitter everywhere</td></tr>
+<tr><td><b>Correlated failure</b></td><td>Same rack, same bug, same expired certificate</td><td>Zones, staged rollout, expiry alerts</td></tr>
+<tr><td><b>Circular dependency</b></td><td>A needs B to start, and B needs A</td><td>Draw the start-up order, test a cold start</td></tr>
+<tr><td><b>Config push</b></td><td>One wrong line reaches all servers in seconds</td><td>Treat config like code: canary and rollback</td></tr>
+</table></div>
+
+<h2 id="interview-questions">Interview questions</h2>
+<details class="sol"><summary>A downstream service gets slow. Walk me through what happens.</summary>
+<p>Our threads wait → the pool fills → requests that do not even need that service wait too → our latency rises → our callers time out and retry → the load multiplies. To stop it: a short timeout, a limited pool for this dependency (bulkhead), a breaker that opens, a fallback answer, and few retries with jitter. Then an alert on the breaker's state.</p>
+</details>
+<details class="sol"><summary>How do you prove that your failover works?</summary>
+<p>Do it regularly, on purpose, in production, during working hours: switch zones once a month, kill random servers (chaos engineering), restore a backup and check the data. A failover that has not been tested does not exist.</p>
+</details>
+<details class="sol"><summary>You need 99.99%, but a provider you depend on offers 99.9%.</summary>
+<p>You cannot be better than a hard dependency in series. So make it a soft one: cache its answers, queue the requests and work through them later, or add a second provider.</p>
+</details>
+
+</article></div></main>
+<script src="assets/js/core.js"></script>
+<script src="assets/js/anim.js"></script>
+<script src="assets/js/anims/scale.js"></script>
+<script>NCA.mount()</script>
+<script src="assets/js/data/extra.js"></script>
+<script src="assets/js/labs.js"></script>
+</body>
+</html>

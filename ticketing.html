@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ticket booking (Ticketmaster) · System Design</title>
+<link rel="stylesheet" href="assets/css/style.css">
+<script>try{var t=JSON.parse(localStorage.getItem("sd.theme"));if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+</head>
+<body data-page="ticketing">
+<main><div class="page-grid"><nav class="toc"></nav><article class="content">
+
+<h1>Ticket booking (Ticketmaster)</h1>
+<p class="lead">Sell limited seats to a huge crowd that arrives in the same second. The best question on <b>contention</b>. The same ideas solve hotel booking, flash sales and appointments.</p>
+<div class="meta-row" data-progress></div>
+
+<h2 id="1-requirements">1. Requirements</h2>
+<p><b>Features:</b> see events and the seat map, reserve seats for a short time, pay, get the ticket. <i>Left out:</i> resale.</p>
+<p><b>Qualities:</b> <b>no seat sold twice</b> (strong consistency when booking), browsing always available, copes with extreme peaks, fair.</p>
+
+<h2 id="2-numbers">2. Numbers</h2>
+<p>Normal: 100 bookings/s. Sale starts: 500,000 people at once for 50,000 seats, each reloading every 2 s = <b>250,000 reads/s</b>, but only 50,000 successful bookings in total. <b>Conclusion:</b> protect the database from the crowd. The bookings themselves are few.</p>
+
+<h2 id="3-api-and-data">3. API and data</h2>
+<pre><code>
+GET  /v1/events/{id}/seats                                 cached 1–2 s
+POST /v1/holds     {event_id, seat_ids}      → {hold_id, expires_at}  | 409 taken
+POST /v1/orders    {hold_id, payment_token}  Idempotency-Key
+
+seats:  (event_id, seat_id) PK | status: FREE, HELD, SOLD | held_by | held_until | order_id
+orders: order_id | user | total | status
+</code></pre>
+<p>Relational database, sharded by <code>event_id</code>: every booking stays in one shard.</p>
+
+<h2 id="4-design">4. Design</h2>
+<div class="anim" id="anim-ticket-design" data-anim="ticket-design"></div>
+
+<h2 id="5-deep-dives">5. Deep dives</h2>
+<h3 class="toc-item" id="four-ways-to-reserve">Four ways to reserve</h3>
+<div class="table-wrap"><table>
+<tr><th>Way</th><th>Good</th><th>Bad</th></tr>
+<tr><td>Row lock while the user pays</td><td>Simple</td><td><b>Never</b>: locks for minutes, connections run out</td></tr>
+<tr><td>Status + <code>held_until</code> in the row</td><td>Correct, needs no extra system</td><td>Load on the DB</td></tr>
+<tr><td>Redis lock with TTL + check in the DB</td><td>Fast, relieves the DB</td><td>Two systems. The DB must still check.</td></tr>
+<tr><td>One queue per event</td><td>No conflicts at all</td><td>Users wait for the result</td></tr>
+</table></div>
+<p><b>Recommendation:</b> status with expiry in the database, plus a waiting room in front.</p>
+<h3 class="toc-item" id="several-seats-together">Several seats together</h3>
+<p>All in one transaction, with rows locked in <b>ascending order</b> (against deadlocks). If one is missing: reserve none.</p>
+<h3 class="toc-item" id="the-waiting-room">The waiting room</h3>
+<p>Everyone who arrives before the start gets a random place (fair, and no advantage for reloading). After that by arrival. A signed token lets N people in per minute, as many as leave. The page itself comes from the CDN and polls for its position.</p>
+<h3 class="toc-item" id="numbered-seats-or-only-a-quantity">Numbered seats or only a quantity?</h3>
+<p>Standing places are a counter: <code>UPDATE … SET free = free − 2 WHERE free &gt;= 2</code>. One hot row, about 1,000 updates/s. If that is not enough: split into 10 counters.</p>
+
+<h2 id="6-edge-cases">6. Edge cases</h2>
+<div class="table-wrap"><table>
+<tr><th>What if…</th><th>Answer</th></tr>
+<tr><td>two click on the same seat?</td><td>The conditional update succeeds for one. The other gets 409 and an updated map.</td></tr>
+<tr><td>the hold expires during payment?</td><td>Extend the hold when payment starts. If it comes too late: book if still free, else refund automatically.</td></tr>
+<tr><td>payment result unknown?</td><td>Keep the seat reserved, ask the provider, then decide. See <a href="payments.html">payments</a>.</td></tr>
+<tr><td>the user closes the browser?</td><td>The hold expires.</td></tr>
+<tr><td>the seat map shows free seats that are gone?</td><td>Normal. The truth is decided on clicking.</td></tr>
+<tr><td>bots?</td><td>Limit per account, card and address; CAPTCHA before the waiting room; look for patterns before confirming.</td></tr>
+<tr><td>the last single seats remain?</td><td>Rule: do not leave a single gap when choosing.</td></tr>
+<tr><td>the event is cancelled?</td><td>Mass refund as a job with progress, idempotent per order.</td></tr>
+</table></div>
+
+<h2 id="7-variants">7. Variants</h2>
+<details class="sol"><summary>Hotel booking: what is different?</summary>
+<p>You book a <b>room type for several nights</b>, not a particular room. Table <code>(hotel, type, date) → total, booked</code>. A booking increases <code>booked</code> for each night in one transaction, with the condition <code>booked &lt; total × 1.05</code> (overbooking is wanted). Conflicts are rare, so optimistic locking is fine.</p>
+</details>
+<details class="sol"><summary>Flash sale: 1,000 phones, 1 million buyers?</summary>
+<p>Put the stock in Redis: <code>DECR</code> atomically, and at 0 everyone else gets "sold out" straight away (from the CDN if possible). Winners go to a queue, and orders are created calmly. Unpaid ones return to stock. The database sees 1,000 orders, not 1 million requests.</p>
+</details>
+<details class="sol"><summary>Why not sell with eventual consistency and apologise?</summary>
+<p>Possible for goods that can be reordered, and Amazon partly does so. Not for seat 7A: there is no second one.</p>
+</details>
+
+<h2 id="in-one-minute">In one minute</h2>
+<div class="callout exam"><span class="label">Summary</span>Waiting room protects, seat map from the cache, reservation by conditional update with expiry, payment with idempotency key, automatic refund as a safety net. Hardest points: contention, expiry during payment, fairness.</div>
+
+</article></div></main>
+<script src="assets/js/core.js"></script>
+<script src="assets/js/anim.js"></script>
+<script src="assets/js/anims/cases2.js"></script>
+<script>NCA.mount()</script>
+</body>
+</html>

@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>File sync (Dropbox / Google Drive) · System Design</title>
+<link rel="stylesheet" href="assets/css/style.css">
+<script>try{var t=JSON.parse(localStorage.getItem("sd.theme"));if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+</head>
+<body data-page="file-sync">
+<main><div class="page-grid"><nav class="toc"></nav><article class="content">
+
+<h1>File sync (Dropbox / Google Drive)</h1>
+<p class="lead">Files that are the same on all your devices. The interesting parts are uploading only what has changed, and what happens when two devices change the same file.</p>
+<div class="meta-row" data-progress></div>
+
+<h2 id="1-requirements">1. Requirements</h2>
+<p><b>Features:</b> upload, download, automatic sync, version history, sharing. <i>Left out:</i> editing together in the browser.</p>
+<p><b>Qualities:</b> <b>never lose data</b>, saves bandwidth, works offline, files up to 50 GB. 100M daily users.</p>
+
+<h2 id="2-numbers">2. Numbers</h2>
+<p>500M users × 10 GB = <b>5 EB</b> (with 10 GB each really used; say it if you assume less). 100M active × 10 changes a day ≈ 12,000 changes/s. Many small metadata operations, few large transfers: separate the two.</p>
+
+<h2 id="3-api-and-data">3. API and data</h2>
+<pre><code>
+POST /v1/blocks/check     {hashes: [...]}                    → {missing: [...], upload_urls: [...]}
+POST /v1/files/commit     {path, base_version, blocks: []}   → {version} | 409 conflict
+GET  /v1/changes?cursor=…                                    → {changes: [...], cursor}   (long poll)
+
+files:    file_id | namespace_id | path | latest_version | deleted
+versions: (file_id, version) | block hashes in order | device | time
+blocks:   hash (PK) | size | ref_count
+changes:  (namespace_id, seq)      ← the list that the devices follow
+</code></pre>
+<p>Metadata needs transactions: relational, sharded by <code>namespace_id</code> (a user's or a shared folder).</p>
+
+<h2 id="4-design">4. Design</h2>
+<div class="anim" id="anim-sync-design" data-anim="sync-design"></div>
+
+<h2 id="5-deep-dives">5. Deep dives</h2>
+<h3 class="toc-item" id="cutting-into-blocks">Cutting into blocks</h3>
+<div class="anim" id="anim-file-chunks" data-anim="file-chunks"></div>
+<p>Advantages: only changed blocks are uploaded, in parallel, and interrupted transfers continue. Identical blocks are stored once.</p>
+<h3 class="toc-item" id="how-does-a-device-learn-about-changes">How does a device learn about changes?</h3>
+<p>Long polling or a WebSocket only says "something is new". The content comes from the change list with a cursor. A lost message is therefore harmless.</p>
+<h3 class="toc-item" id="conflicts">Conflicts</h3>
+<p><code>commit</code> contains <code>base_version</code>. If it is no longer the latest: 409. The client saves its version as a "conflicted copy". Automatic merging is dangerous for unknown file types.</p>
+
+<h2 id="6-edge-cases">6. Edge cases</h2>
+<div class="table-wrap"><table>
+<tr><th>What if…</th><th>Answer</th></tr>
+<tr><td>the upload is complete but the commit fails?</td><td>Blocks without a reference. A cleanup job removes them, but only when older than e.g. a day, since a commit may still be on its way.</td></tr>
+<tr><td>a file changes while it is being uploaded?</td><td>Compare size and time before and after reading. Start again if different.</td></tr>
+<tr><td>deleted on one device, edited offline on another?</td><td>Editing wins: restore the file. Never lose work.</td></tr>
+<tr><td>a folder with 100,000 files is renamed?</td><td>Store folders with parent IDs: one row changes, not 100,000 paths.</td></tr>
+<tr><td><code>Report.txt</code> and <code>report.txt</code>?</td><td>The same on Windows and Mac, different on Linux. The server decides on one rule.</td></tr>
+<tr><td>ransomware encrypts everything?</td><td>Version history, detect mass changes, restore the whole account to a point in time.</td></tr>
+<tr><td>access to a shared folder is withdrawn?</td><td>The server stops delivering, the client deletes locally.</td></tr>
+<tr><td>deduplication over all users?</td><td>It reveals that someone else has a file, and conflicts with private keys. Usually only per user or team.</td></tr>
+</table></div>
+
+<h2 id="7-follow-up-questions">7. Follow-up questions</h2>
+<details class="sol"><summary>How do you save storage costs?</summary>
+<p>Compression, deduplication, old versions limited to 30 or 180 days, rarely used blocks to a cheaper class, erasure coding instead of 3 copies.</p>
+</details>
+<details class="sol"><summary>How would you make a large file quick to download for a whole office?</summary>
+<p>Devices in the same network give each other the blocks (LAN sync). They are identified by hash, so the receiver can check them.</p>
+</details>
+
+<h2 id="in-one-minute">In one minute</h2>
+<div class="callout exam"><span class="label">Summary</span>Files = list of block hashes. Blocks in the object store, metadata in a relational DB, change list with cursor, notification only as a wake-up. Hardest points: conflicts, order of upload and commit, chunking.</div>
+
+</article></div></main>
+<script src="assets/js/core.js"></script>
+<script src="assets/js/anim.js"></script>
+<script src="assets/js/anims/cases2.js"></script>
+<script>NCA.mount()</script>
+</body>
+</html>

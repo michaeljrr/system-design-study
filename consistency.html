@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Consistency, time &amp; consensus · System Design</title>
+<link rel="stylesheet" href="assets/css/style.css">
+<script>try{var t=JSON.parse(localStorage.getItem("sd.theme"));if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+</head>
+<body data-page="consistency">
+<main><div class="page-grid"><nav class="toc"></nav><article class="content">
+
+<h1>Consistency, time &amp; consensus</h1>
+<p class="lead">When data lives on several machines, "what is the current value?" stops being a simple question. This page explains CAP, the levels of consistency, why clocks lie, and how a group of machines can agree.</p>
+<div class="meta-row" data-progress></div>
+
+<h2 id="cap-and-pacelc">CAP and PACELC</h2>
+<div class="anim" id="anim-cap" data-anim="cap"></div>
+<ul>
+<li><b>C</b> in CAP: every read sees the latest write (linearizable).</li>
+<li>"Pick 2 of 3" is misleading. Partitions happen, so the real choice is <b>C or A while the network is split</b>.</li>
+<li>The choice is made <b>per operation</b>, not per company. DynamoDB and Cassandra let you choose with every request.</li>
+</ul>
+
+<h2 id="consistency-levels-strongest-first">Consistency levels, strongest first</h2>
+<div class="table-wrap"><table>
+<tr><th>Level</th><th>Promise</th><th>Cost</th><th>Example</th></tr>
+<tr><td><b>Linearizable</b></td><td>As if there were only one copy</td><td>A round trip to a majority</td><td>Locks, unique names, balance</td></tr>
+<tr><td><b>Sequential</b></td><td>Everyone sees the same order, perhaps late</td><td>–</td><td>ZooKeeper reads</td></tr>
+<tr><td><b>Causal</b></td><td>Causes come before effects</td><td>Track dependencies</td><td>Comments and replies</td></tr>
+<tr><td><b>Read your writes</b></td><td>You see your own changes</td><td>Sticky reads</td><td>Profile edit</td></tr>
+<tr><td><b>Eventual</b></td><td>Copies agree some day, if writes stop</td><td>Cheapest</td><td>Likes, DNS</td></tr>
+</table></div>
+<p><b>Do not mix up:</b> <i>serializable</i> is about transactions (as if run one after another), <i>linearizable</i> is about one value and real time. Both together is called strict serializability, which Spanner offers.</p>
+
+<h2 id="clocks-cannot-be-trusted">Clocks cannot be trusted</h2>
+<p>Clocks on two machines differ by milliseconds, sometimes seconds, and may <b>jump backwards</b>. So a later time stamp does not prove a later event.</p>
+<div class="table-wrap"><table>
+<tr><th>Tool</th><th>Gives you</th></tr>
+<tr><td>Monotonic clock</td><td>Correct <i>durations</i> on one machine (timeouts)</td></tr>
+<tr><td>Lamport clock</td><td>One counter: if A caused B, then A &lt; B. It does not detect concurrency.</td></tr>
+<tr><td>Vector clock</td><td>One counter per node: tells "before" from "at the same time" (<a href="replication.html#anim-vector-clock">animation</a>)</td></tr>
+<tr><td>Hybrid logical clock</td><td>Close to real time, and respects causality (CockroachDB)</td></tr>
+<tr><td>TrueTime</td><td>Atomic clocks and GPS give an interval. Spanner waits until it is over.</td></tr>
+</table></div>
+
+<h2 id="consensus-agreeing-in-spite-of-failures">Consensus: agreeing in spite of failures</h2>
+<div class="anim" id="anim-raft" data-anim="raft"></div>
+<p><b>What to remember about Raft and Paxos:</b></p>
+<ul>
+<li>2f + 1 machines survive f failures: 3 survive 1, 5 survive 2.</li>
+<li>Every write needs a majority, so it costs one round trip. Keep the members near each other.</li>
+<li><b>Do not store your main data in it.</b> etcd and ZooKeeper hold small, vital facts: who is leader, configuration, locks. Large databases run one Raft group <i>per shard</i>.</li>
+</ul>
+<div class="callout tip"><span class="label">In the interview</span>You never need to build consensus. Say "I'd use etcd or ZooKeeper for leader election", and be able to explain majority, terms and why 3 or 5.</div>
+
+<h2 id="leases-locks-and-fencing">Leases, locks and fencing</h2>
+<p>A distributed lock needs an <b>expiry time</b>, or a dead holder blocks everyone forever. But with an expiry, a paused holder can wake up and believe that it still holds the lock. The solution is a <b>fencing token</b>: see the <a href="replication.html#anim-failover">failover animation</a>.</p>
+<div class="table-wrap"><table>
+<tr><th>Lock</th><th>Safe?</th><th>Use for</th></tr>
+<tr><td><code>SET key id NX EX 30</code> in Redis</td><td>Not if the master fails over or the holder pauses</td><td>Avoiding double <i>work</i></td></tr>
+<tr><td>etcd / ZooKeeper lease + fencing</td><td>Yes</td><td><i>Correctness</i></td></tr>
+<tr><td>Database row lock or unique key</td><td>Yes, within that database</td><td>Often the simplest answer</td></tr>
+</table></div>
+<p>When releasing a Redis lock, compare the value first (Lua script). Otherwise you delete somebody else's lock.</p>
+
+<h2 id="gossip">Gossip</h2>
+<p>In large clusters, every node tells a few random others what it knows each second. News reaches everyone in about log(N) rounds, without a central server. It is used for membership and failure detection (Cassandra, Consul). It gives you <i>eventual</i> knowledge, not agreement.</p>
+
+<h2 id="crdts">CRDTs</h2>
+<p>Data types that merge without conflicts in any order. Example <b>G-counter</b>: each node counts only its own increments, merging takes the maximum per node, and the value is the sum. Used for counters across regions, shared text, and shopping carts.</p>
+
+<h2 id="interview-questions">Interview questions</h2>
+<details class="sol"><summary>Is your system CP or AP?</summary>
+<p>Answer per feature. "Checkout is CP: I'd rather show an error than sell a seat twice. The product page is AP: a slightly old price is better than no page. At checkout we check the price again."</p>
+</details>
+<details class="sol"><summary>Why an odd number of nodes?</summary>
+<p>A majority of 4 is 3, so 4 nodes survive one failure, just like 3 nodes. The fourth only costs money and latency.</p>
+</details>
+<details class="sol"><summary>You have two regions. Can they fail over automatically with consensus?</summary>
+<p>Not safely with two. If the link breaks, neither has a majority. Put a small third member (a witness) in a third place. Otherwise let a human decide, or accept possible split brain.</p>
+</details>
+<details class="sol"><summary>How does a user name stay unique worldwide?</summary>
+<p>Send all claims for one name to one place: a table keyed by the name, with a conditional insert, on a linearizable store. The page may say "looks free" from a cache, but only the insert decides.</p>
+</details>
+
+</article></div></main>
+<script src="assets/js/core.js"></script>
+<script src="assets/js/anim.js"></script>
+<script src="assets/js/anims/data2.js"></script>
+<script>NCA.mount()</script>
+</body>
+</html>

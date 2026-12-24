@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Distributed job scheduler · System Design</title>
+<link rel="stylesheet" href="assets/css/style.css">
+<script>try{var t=JSON.parse(localStorage.getItem("sd.theme"));if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+</head>
+<body data-page="job-scheduler">
+<main><div class="page-grid"><nav class="toc"></nav><article class="content">
+
+<h1>Distributed job scheduler</h1>
+<p class="lead">Run tasks at a given time or on a repeating plan, over many machines, without forgetting one or running it twice at once. (Distributed cron, delayed tasks, "send in 30 minutes".)</p>
+<div class="meta-row" data-progress></div>
+
+<h2 id="1-requirements">1. Requirements</h2>
+<p><b>Features:</b> one-off and repeating jobs (cron), retry, cancel, see status and history. <i>Left out:</i> dependencies between jobs (mention: workflow engine, DAG).</p>
+<p><b>Qualities:</b> starts within ~2 s of the planned time, <b>at least once</b>, survives the loss of any machine. 100M runs a day.</p>
+
+<h2 id="2-numbers">2. Numbers</h2>
+<p>100M a day ≈ 1,200/s on average, but at 00:00 perhaps <b>100 × that</b>. Runs × 500 bytes = 50 GB a day → delete or archive history after 30 days.</p>
+
+<h2 id="3-api-and-data">3. API and data</h2>
+<pre><code>
+POST   /v1/jobs   {type, payload, run_at | cron, time_zone, max_retries}
+DELETE /v1/jobs/{id}
+
+jobs: job_id | owner | cron | time_zone | payload | enabled
+runs: run_id | job_id | scheduled_at | status | attempt | lease_until | worker
+      INDEX (status, scheduled_at)            UNIQUE (job_id, scheduled_at)
+</code></pre>
+<p><b>Two tables:</b> the <i>plan</i> and its single <i>runs</i>. The unique key prevents a run from being created twice.</p>
+
+<h2 id="4-design">4. Design</h2>
+<div class="anim" id="anim-job-design" data-anim="job-design"></div>
+
+<h2 id="5-deep-dives">5. Deep dives</h2>
+<h3 class="toc-item" id="finding-due-jobs">Finding due jobs</h3>
+<pre><code>
+SELECT * FROM runs WHERE status = 'PENDING' AND scheduled_at &lt;= now() + interval '10 seconds'
+ORDER BY scheduled_at LIMIT 500 FOR UPDATE SKIP LOCKED;
+</code></pre>
+<p><code>SKIP LOCKED</code> lets several schedulers work side by side. For accuracy to the second, load the next few minutes into memory (heap or timing wheel). For more volume: shard by <code>job_id</code>, one scheduler per shard.</p>
+<h3 class="toc-item" id="lease-instead-of-lock">Lease instead of lock</h3>
+<p>A worker owns a run for 30 s and renews this. If it is only slow (not dead), two may be working briefly. So every effect must be idempotent or check a fencing token.</p>
+<h3 class="toc-item" id="long-and-short-jobs">Long and short jobs</h3>
+<p>Separate queues by type and expected length. Otherwise ten one-hour jobs block a thousand short ones.</p>
+
+<h2 id="6-edge-cases">6. Edge cases</h2>
+<div class="table-wrap"><table>
+<tr><th>What if…</th><th>Answer</th></tr>
+<tr><td>everybody chooses 00:00?</td><td>Random offset of some minutes where allowed; prepare beforehand; scale up early.</td></tr>
+<tr><td>a run takes longer than the interval?</td><td>Setting per job: skip, queue, or run in parallel. Default: skip.</td></tr>
+<tr><td>the scheduler was down for 1 hour?</td><td>Catch up on missed runs, or only the last one? Setting per job. A report yes, a reminder no.</td></tr>
+<tr><td>daylight saving time?</td><td>Store the time zone name. 02:30 can happen twice or never: define a rule.</td></tr>
+<tr><td>a job always fails?</td><td>Backoff, after N tries dead-letter + message to the owner.</td></tr>
+<tr><td>a job is cancelled while running?</td><td>Set a flag. The worker looks at it regularly.</td></tr>
+<tr><td>one customer creates 10 million jobs?</td><td>Quota, fair selection per customer (round robin).</td></tr>
+<tr><td>the job's code crashes the worker?</td><td>Isolate in a container with CPU, memory and time limits.</td></tr>
+<tr><td>clocks differ?</td><td>Use the database's time only.</td></tr>
+</table></div>
+
+<h2 id="7-follow-up-questions">7. Follow-up questions</h2>
+<details class="sol"><summary>Why not a queue with delays?</summary>
+<p>Good for minutes (SQS: 15 at most). For days or months, for changing and cancelling, you need a database you can query. Combine: the database plans, the queue distributes.</p>
+</details>
+<details class="sol"><summary>How would you add dependencies (B after A)?</summary>
+<p>A run counts its unfinished predecessors. When A finishes, decrease the counter of all successors in the same transaction, and at 0 it becomes due. Check for cycles when creating. That is how Airflow-like systems work.</p>
+</details>
+
+<h2 id="in-one-minute">In one minute</h2>
+<div class="callout exam"><span class="label">Summary</span>Plan and runs in a DB indexed by time, schedulers with SKIP LOCKED, queue, workers with leases, idempotent jobs. Hardest points: midnight peak, dead workers, time zones.</div>
+
+</article></div></main>
+<script src="assets/js/core.js"></script>
+<script src="assets/js/anim.js"></script>
+<script src="assets/js/anims/cases2.js"></script>
+<script>NCA.mount()</script>
+</body>
+</html>

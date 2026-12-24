@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Databases, indexes &amp; storage engines · System Design</title>
+<link rel="stylesheet" href="assets/css/style.css">
+<script>try{var t=JSON.parse(localStorage.getItem("sd.theme"));if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+</head>
+<body data-page="databases">
+<main><div class="page-grid"><nav class="toc"></nav><article class="content">
+
+<h1>Databases, indexes &amp; storage engines</h1>
+<p class="lead">The database is usually the first thing that limits a system, and the hardest thing to change later. This page covers the types, how they work inside, and how indexes make queries fast.</p>
+<div class="meta-row" data-progress></div>
+
+<h2 id="types-of-databases">Types of databases</h2>
+<div class="table-wrap"><table>
+<tr><th>Type</th><th>Examples</th><th>Great at</th><th>Weak at</th></tr>
+<tr><td><b>Relational</b></td><td>PostgreSQL, MySQL</td><td>Transactions, joins, constraints, any query</td><td>Writes beyond one machine</td></tr>
+<tr><td><b>Key-value</b></td><td>DynamoDB, Redis</td><td>Get and put by key at any scale</td><td>Anything but the key</td></tr>
+<tr><td><b>Wide-column</b></td><td>Cassandra, ScyllaDB, HBase, Bigtable</td><td>Huge write volume, ranges inside one partition</td><td>Ad-hoc queries, joins</td></tr>
+<tr><td><b>Document</b></td><td>MongoDB, Firestore</td><td>Nested objects read as a whole</td><td>Many-to-many relations</td></tr>
+<tr><td><b>Search</b></td><td>Elasticsearch, OpenSearch</td><td>Text, filters, ranking</td><td>Being the source of truth</td></tr>
+<tr><td><b>Time-series</b></td><td>InfluxDB, TimescaleDB, Prometheus</td><td>Points over time, compression</td><td>Updates</td></tr>
+<tr><td><b>Column store</b></td><td>ClickHouse, BigQuery, Snowflake</td><td>Sums over billions of rows</td><td>Single-row reads and updates</td></tr>
+<tr><td><b>Graph</b></td><td>Neo4j, Neptune</td><td>Paths many hops deep</td><td>Simple lookups at scale</td></tr>
+<tr><td><b>Object store</b></td><td>S3, GCS</td><td>Files, very cheap and durable</td><td>Small, frequent changes</td></tr>
+</table></div>
+<div class="say">"I'll start with PostgreSQL, because orders need transactions and the data is relational. At 2,000 writes per second one primary is enough. If we reach ten times that, I'd shard by customer."</div>
+<div class="callout warn"><span class="label">Outdated argument</span>"NoSQL because it scales, SQL does not" is too simple. Sharded MySQL runs some of the largest sites, and DynamoDB and MongoDB have transactions. Argue from <b>access patterns</b> and <b>guarantees</b>.</div>
+
+<h2 id="modelling-data">Modelling data</h2>
+<p><b>Relational:</b> normalise first (each fact in one place). Denormalise (store a copy) when a hot read needs it, and say how the copy is kept up to date.</p>
+<p><b>NoSQL:</b> start from the queries. One table or partition layout per query:</p>
+<pre><code>
+Query: latest 50 messages of a chat
+Cassandra: PRIMARY KEY ((chat_id), message_id)  CLUSTERING ORDER BY (message_id DESC)
+                        └ partition: where       └ sorted inside the partition
+</code></pre>
+<p><b>Edge case:</b> a chat with 50 million messages makes one giant partition. Add a time bucket to the key: <code>((chat_id, month), message_id)</code>.</p>
+
+<h2 id="indexes">Indexes</h2>
+<h3 class="toc-item" id="b-tree">B-tree</h3>
+<div class="anim" id="anim-btree-lookup" data-anim="btree-lookup"></div>
+<h3 class="toc-item" id="composite-indexes">Composite indexes</h3>
+<div class="anim" id="anim-composite-index" data-anim="composite-index"></div>
+<h3 class="toc-item" id="more-index-types">More index types</h3>
+<div class="table-wrap"><table>
+<tr><th>Index</th><th>What it does</th></tr>
+<tr><td><b>Hash</b></td><td>Exact match only, no ranges</td></tr>
+<tr><td><b>Covering</b></td><td>Contains every column the query needs, so the table is never touched</td></tr>
+<tr><td><b>Partial</b></td><td>Only some rows, e.g. <code>WHERE status='PENDING'</code>. Tiny and fast.</td></tr>
+<tr><td><b>Unique</b></td><td>Also the simplest way to stop duplicates under concurrency</td></tr>
+<tr><td><b>GIN / inverted</b></td><td>Words in text, keys in JSON, array elements</td></tr>
+<tr><td><b>GiST / R-tree</b></td><td>Areas and points on a map</td></tr>
+</table></div>
+<p><b>Why not index everything?</b> Each index must be updated on every write, and takes memory.</p>
+<p><b>Why is my index ignored?</b> A function on the column (<code>WHERE lower(email)=…</code> needs an index on <code>lower(email)</code>), a leading wildcard (<code>LIKE '%x'</code>), different types, or the query returns so much of the table that a full scan is cheaper. Check with <code>EXPLAIN ANALYZE</code>.</p>
+
+<h2 id="two-storage-engines">Two storage engines</h2>
+<div class="anim" id="anim-lsm" data-anim="lsm"></div>
+<div class="table-wrap"><table>
+<tr><th></th><th>B-tree</th><th>LSM tree</th></tr>
+<tr><td>Used in</td><td>PostgreSQL, MySQL InnoDB</td><td>Cassandra, RocksDB, HBase, ScyllaDB</td></tr>
+<tr><td>Writes</td><td>Find the page, change it in place</td><td>Append: much faster</td></tr>
+<tr><td>Reads</td><td>Fast and predictable</td><td>May check several files (Bloom filters help)</td></tr>
+<tr><td>Space</td><td>Pages partly empty</td><td>Old versions until compaction</td></tr>
+<tr><td>Trouble</td><td>Random I/O, page splits</td><td>Compaction competes for the disk</td></tr>
+</table></div>
+<p><b>Edge case, tombstones:</b> in an LSM store, deletes <i>add</i> data. A queue built on Cassandra gets slower and slower, because each read walks over thousands of tombstones. Do not build queues on it.</p>
+
+<h2 id="row-store-or-column-store">Row store or column store</h2>
+<p>A <b>row store</b> keeps all fields of one row together: good for "show order 7". A <b>column store</b> keeps all values of one column together: <code>SUM(price)</code> over a billion rows reads one column only, which also compresses very well. Use the row store for the app (OLTP) and the column store for analytics (OLAP), connected by a pipeline.</p>
+
+<h2 id="scaling-a-database-in-the-right-order">Scaling a database, in the right order</h2>
+<ol>
+<li>Fix the queries: indexes, N+1, select fewer columns.</li>
+<li>Connection pool. PostgreSQL uses a process per connection: 5,000 direct connections hurt, so put PgBouncer in front.</li>
+<li>Bigger machine. Unfashionable and very effective.</li>
+<li><a href="caching.html">Cache</a> for repeated reads.</li>
+<li><a href="replication.html">Read replicas</a>.</li>
+<li>Split by function: move one heavy table to its own database.</li>
+<li>Archive old data, partition tables by date.</li>
+<li><a href="sharding.html">Shard</a>.</li>
+</ol>
+
+<h2 id="interview-questions">Interview questions</h2>
+<details class="sol"><summary>A query that was fast is suddenly slow. What do you check?</summary>
+<p>(1) Did the plan change? <code>EXPLAIN ANALYZE</code>, stale statistics. (2) Did the data grow past memory? Look at the cache hit rate. (3) Locks: is it waiting instead of working? (4) A deploy, a missing index, new traffic? (5) Neighbours: backups, vacuum, a big report. Measure first, then fix.</p>
+</details>
+<details class="sol"><summary>How do you add a column to a table with a billion rows without downtime?</summary>
+<p>Expand and contract. Add it as nullable (instant in modern databases), write both old and new, backfill in small batches with pauses, switch reads, then remove the old one. Build indexes with <code>CREATE INDEX CONCURRENTLY</code>. Set a lock timeout, since even a short <code>ALTER</code> can queue behind a long query and block everyone.</p>
+</details>
+<details class="sol"><summary>SQL or NoSQL for a chat app?</summary>
+<p>Messages: huge write volume, always read by chat in time order, never joined. That fits a wide-column store partitioned by chat. Users, groups and billing are small and relational: PostgreSQL. Using two databases is fine if each has a reason.</p>
+</details>
+<details class="sol"><summary>Should I store images in the database?</summary>
+<p>No. They bloat backups, memory and replication. Put them in an object store, keep the key and metadata in the database, and deliver by CDN.</p>
+</details>
+
+</article></div></main>
+<script src="assets/js/core.js"></script>
+<script src="assets/js/anim.js"></script>
+<script src="assets/js/anims/data1.js"></script>
+<script>NCA.mount()</script>
+</body>
+</html>

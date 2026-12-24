@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sharding &amp; unique IDs · System Design</title>
+<link rel="stylesheet" href="assets/css/style.css">
+<script>try{var t=JSON.parse(localStorage.getItem("sd.theme"));if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+</head>
+<body data-page="sharding">
+<main><div class="page-grid"><nav class="toc"></nav><article class="content">
+
+<h1>Sharding &amp; unique IDs</h1>
+<p class="lead">Sharding splits data over several databases so that each holds only a part. It is the answer to "too much data" and "too many writes", and it makes nearly everything else harder. Do it last, and choose the key well.</p>
+<div class="meta-row" data-progress></div>
+
+<h2 id="ways-to-split">Ways to split</h2>
+<div class="table-wrap"><table>
+<tr><th></th><th>How</th><th>Good</th><th>Bad</th></tr>
+<tr><td><b>Range</b></td><td>A–F, G–M, or by date</td><td>Range queries</td><td>Hot end: everybody writes to "today"</td></tr>
+<tr><td><b>Hash</b></td><td>hash(key)</td><td>Even spread</td><td>No range queries</td></tr>
+<tr><td><b>Hash + sort key</b></td><td>Partition by hash, sorted inside</td><td>Both: "latest 50 of user 7"</td><td>Only within one partition</td></tr>
+<tr><td><b>Directory</b></td><td>A lookup table says where</td><td>Move single customers freely</td><td>The table must always be available</td></tr>
+<tr><td><b>Geographic</b></td><td>By country</td><td>Fast and legal (GDPR)</td><td>Users who travel, uneven sizes</td></tr>
+</table></div>
+
+<h2 id="choosing-the-shard-key">Choosing the shard key</h2>
+<p>A good key has (1) many different values, (2) even traffic, (3) appears in your <b>most frequent query</b>, and (4) never changes.</p>
+<div class="table-wrap"><table>
+<tr><th>System</th><th>Good key</th><th>Tempting but bad</th></tr>
+<tr><td>Social posts</td><td><code>user_id</code></td><td><code>created_at</code>: all writes hit one shard</td></tr>
+<tr><td>Chat messages</td><td><code>chat_id</code></td><td><code>sender_id</code>: reading one chat asks every shard</td></tr>
+<tr><td>Shop orders</td><td><code>customer_id</code></td><td><code>status</code>: only 5 values</td></tr>
+<tr><td>Business software</td><td><code>tenant_id</code></td><td>…until one customer is 40% of everything</td></tr>
+<tr><td>Sensor data</td><td><code>device_id</code> + day</td><td><code>day</code> alone</td></tr>
+</table></div>
+
+<h2 id="consistent-hashing">Consistent hashing</h2>
+<div class="anim" id="anim-consistent-hashing" data-anim="consistent-hashing"></div>
+<p>Many databases use a simpler relative: a <b>fixed number of partitions</b>, say 4,096, and a table that says which node has which. Growing means moving whole partitions. Redis Cluster does it with 16,384 slots.</p>
+
+<h2 id="hot-partitions">Hot partitions</h2>
+<div class="anim" id="anim-hot-shard" data-anim="hot-shard"></div>
+
+<h2 id="life-after-sharding">Life after sharding</h2>
+<div class="table-wrap"><table>
+<tr><th>Suddenly hard</th><th>What to do</th></tr>
+<tr><td>Query without the key</td><td>Ask all shards and merge (<b>scatter-gather</b>). Slowest shard decides.</td></tr>
+<tr><td>Second lookup, e.g. by email</td><td>Global index: a second table, sharded by email → user ID</td></tr>
+<tr><td>Joins</td><td>Keep related data on the same shard, or copy fields</td></tr>
+<tr><td>Transactions over shards</td><td>Avoid by design, else saga or 2PC</td></tr>
+<tr><td>Unique values</td><td>A table sharded by that value</td></tr>
+<tr><td>Global top 10</td><td>Top 10 of each shard, then merge</td></tr>
+<tr><td>Page 1,000 sorted globally</td><td>Do not offer it. Use a search index.</td></tr>
+<tr><td>Auto-increment IDs</td><td>See below</td></tr>
+</table></div>
+
+<h2 id="unique-ids">Unique IDs</h2>
+<div class="anim" id="anim-snowflake" data-anim="snowflake"></div>
+<div class="table-wrap"><table>
+<tr><th>Method</th><th>Size</th><th>Sorted by time</th><th>Notes</th></tr>
+<tr><td>Auto-increment</td><td>64 bit</td><td>Yes</td><td>One database only, reveals your numbers</td></tr>
+<tr><td>UUID v4</td><td>128 bit</td><td>No</td><td>No coordination. Random inserts hurt B-trees.</td></tr>
+<tr><td>UUID v7 / ULID</td><td>128 bit</td><td>Yes</td><td>Time first, then random: a good modern default</td></tr>
+<tr><td>Snowflake</td><td>64 bit</td><td>Roughly</td><td>Needs machine numbers and a sane clock</td></tr>
+<tr><td>ID blocks</td><td>64 bit</td><td>Roughly</td><td>Each server fetches 1,000 at a time</td></tr>
+</table></div>
+
+<h2 id="resharding-without-downtime">Resharding without downtime</h2>
+<ol>
+<li>Create the new shards.</li>
+<li><b>Write to both</b> old and new.</li>
+<li>Copy old data in the background (remember a position, and follow the change log).</li>
+<li><b>Compare</b>: run reads on both, count differences.</li>
+<li>Switch reads, shard by shard, with a way back.</li>
+<li>Stop writing to the old one, and delete it later.</li>
+</ol>
+
+<h2 id="interview-questions">Interview questions</h2>
+<details class="sol"><summary>You sharded by user. How do you find a user by email at login?</summary>
+<p>Without help you would ask every shard. Keep a second table <code>email → user_id</code>, sharded by email. Create that row first with a uniqueness check, then the user. If the second step fails, a cleanup job removes the orphan.</p>
+</details>
+<details class="sol"><summary>One customer of our B2B product is 100 times larger than the rest.</summary>
+<p>Give them their own shard (directory-based placement makes that easy), or split their data further with a second key part: <code>tenant_id + project_id</code>. Add rate limits per tenant so that they cannot starve others.</p>
+</details>
+<details class="sol"><summary>How many shards should we start with?</summary>
+<p>Plan with <b>logical</b> partitions: for example 1,024 of them on 4 machines. Growing means moving partitions and not re-hashing everything. Too many tiny ones cost memory and connections.</p>
+</details>
+
+</article></div></main>
+<script src="assets/js/core.js"></script>
+<script src="assets/js/anim.js"></script>
+<script src="assets/js/anims/data2.js"></script>
+<script>NCA.mount()</script>
+</body>
+</html>

@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Replication · System Design</title>
+<link rel="stylesheet" href="assets/css/style.css">
+<script>try{var t=JSON.parse(localStorage.getItem("sd.theme"));if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+</head>
+<body data-page="replication">
+<main><div class="page-grid"><nav class="toc"></nav><article class="content">
+
+<h1>Replication</h1>
+<p class="lead">Replication keeps copies of the same data on several machines. You do it for three reasons: to survive a failure, to serve more reads, and to be closer to users. All the trouble comes from one question: <b>what if the copies differ?</b></p>
+<div class="meta-row" data-progress></div>
+
+<h2 id="three-designs">Three designs</h2>
+<div class="table-wrap"><table>
+<tr><th></th><th>Single leader</th><th>Multi-leader</th><th>Leaderless</th></tr>
+<tr><td>Writes go to</td><td>One node</td><td>One node per region</td><td>Any N nodes</td></tr>
+<tr><td>Conflicts</td><td>None</td><td>Yes, must be resolved</td><td>Yes, must be resolved</td></tr>
+<tr><td>Leader dies</td><td>Failover, seconds of no writes</td><td>The other region continues</td><td>Nothing special happens</td></tr>
+<tr><td>Examples</td><td>PostgreSQL, MySQL, MongoDB</td><td>Active-active across regions, calendar apps</td><td>Cassandra, Dynamo-style stores</td></tr>
+<tr><td>Choose for</td><td><b>Almost everything</b></td><td>Offline use, local writes per region</td><td>Always writable, huge scale</td></tr>
+</table></div>
+
+<h2 id="synchronous-or-asynchronous">Synchronous or asynchronous</h2>
+<div class="table-wrap"><table>
+<tr><th></th><th>Sync</th><th>Async</th><th>Semi-sync</th></tr>
+<tr><td>Leader waits for</td><td>All followers</td><td>Nobody</td><td>One follower</td></tr>
+<tr><td>Leader dies</td><td>No loss</td><td><b>Last writes may be lost</b></td><td>No loss, if that follower takes over</td></tr>
+<tr><td>Follower slow</td><td>All writes slow</td><td>No effect</td><td>Small effect</td></tr>
+</table></div>
+<p>Semi-sync (or "one of several") is the usual compromise for important data.</p>
+
+<h2 id="replication-lag">Replication lag</h2>
+<div class="anim" id="anim-replication-lag" data-anim="replication-lag"></div>
+<div class="table-wrap"><table>
+<tr><th>Guarantee</th><th>Promise</th><th>How</th></tr>
+<tr><td>Read your writes</td><td>You see your own changes</td><td>Read from the leader after writing</td></tr>
+<tr><td>Monotonic reads</td><td>Time never runs backwards</td><td>Stick to one replica</td></tr>
+<tr><td>Consistent prefix</td><td>The answer never appears before the question</td><td>Causally linked data on the same partition</td></tr>
+</table></div>
+
+<h2 id="failover">Failover</h2>
+<div class="anim" id="anim-failover" data-anim="failover"></div>
+<p><b>What goes wrong in failover:</b></p>
+<ul>
+<li>Too short a timeout → needless failovers under load, which make everything worse. Too long → longer outage.</li>
+<li>The new leader lacks the last writes. If the old one returns, its extra writes are usually thrown away. This once let reused IDs point to the wrong users' data at a large site.</li>
+<li>All clients reconnect to the new leader at once.</li>
+</ul>
+
+<h2 id="quorums">Quorums</h2>
+<div class="anim" id="anim-quorum" data-anim="quorum"></div>
+<div class="lab" data-lab="quorum"></div>
+<p><b>Fine print:</b> W + R > N is not perfect. Two simultaneous writes still need a rule for who wins, a write that reached only some nodes is not rolled back, and with "sloppy" quorums (hinted handoff) the sets may not overlap.</p>
+
+<h2 id="resolving-conflicts">Resolving conflicts</h2>
+<div class="table-wrap"><table>
+<tr><th>Method</th><th>How</th><th>Good for</th></tr>
+<tr><td>Avoid</td><td>All writes for one user go to one region</td><td>Best, if possible</td></tr>
+<tr><td>Last write wins</td><td>Highest time stamp survives</td><td>"Last seen", caches. <b>Loses data silently.</b></td></tr>
+<tr><td>Version vectors</td><td>Detects real conflicts, app merges</td><td>Carts, documents</td></tr>
+<tr><td>CRDT</td><td>Data types that always merge the same way</td><td>Counters, sets, collaborative text</td></tr>
+<tr><td>Ask the user</td><td>Keep both</td><td>File sync</td></tr>
+</table></div>
+<div class="anim" id="anim-vector-clock" data-anim="vector-clock"></div>
+
+<h2 id="interview-questions">Interview questions</h2>
+<details class="sol"><summary>Does a replica replace a backup?</summary>
+<p>No. A mistaken <code>DELETE</code> is replicated within milliseconds. You need backups with point-in-time recovery, in another account or region, and you need to <b>practise restoring</b>.</p>
+</details>
+<details class="sol"><summary>Reads are slow. Do replicas help?</summary>
+<p>Only if the database is overloaded by the <i>number</i> of reads. If a single query is slow, it is just as slow on a replica: fix the index. And replicas never help writes, because each one has to perform all writes too.</p>
+</details>
+<details class="sol"><summary>A user changes their password but the old one still works for a moment. Why?</summary>
+<p>The login reads from a lagging replica or an old cache. Security-relevant reads go to the leader, and the change should also end existing sessions.</p>
+</details>
+
+</article></div></main>
+<script src="assets/js/core.js"></script>
+<script src="assets/js/anim.js"></script>
+<script src="assets/js/anims/data2.js"></script>
+<script>NCA.mount()</script>
+<script src="assets/js/data/extra.js"></script>
+<script src="assets/js/labs.js"></script>
+</body>
+</html>
