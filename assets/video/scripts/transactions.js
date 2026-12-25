@@ -1,0 +1,70 @@
+export default {
+  id: 'transactions', title: 'Transactions', tag: 'Two people, one row, same moment',
+  board: [['acid', 'shield', 'ACID'], ['lost', 'bug', 'Lost update'], ['iso', 'photo', 'Isolation'], ['skew', 'scale', 'Write skew'], ['protect', 'lock', 'Four protections'], ['tpc', 'hand', 'Two-phase commit'], ['saga', 'truck', 'Saga'], ['outbox', 'mail', 'Outbox']],
+  intro: [
+    ['What happens when two people click at the same moment? Or when the power goes out right in the middle?', ''],
+    ['This is the most common deep dive for bookings, payments and stock. Eight pieces, and you will never fear it again.', 'pulse acid; @.6 pulse protect; @1.2 pulse saga'],
+  ],
+  chapters: [
+    { t: 'ACID in plain words', piece: 'acid', set: 'a user -5 0 Anna; d db 0 0 Database; b user.teal 5 0 Ben', show: '*',
+      beats: [
+        ['Anna sends Ben ten coins. ^ Take ten from Anna, ^ and then, crash! Before Ben gets them.', 'note a 50; note b 20', 'send a>d #coin -10; @.8 note a 40', 'mood d dead; boom d; mood a sad; big Where are the 10 coins?'],
+        ['A transaction makes it all or nothing. That is the A, atomicity. ^ After the crash, everything is rolled back.', 'mood d ok; big Atomicity: all or nothing', 'note a 50; note b 20; mood a ok'],
+        ['C, consistency: your rules hold, for example no balance below zero. ^ I, isolation: parallel transactions do not disturb each other. ^ D, durability: once it said yes, it survives a crash, because it is in the log on disk.', 'big Consistency: your rules hold', 'big Isolation: no elbows', 'big Durability: yes means yes; good a>d>b #coin 10; @1.6 note a 40; @1.6 note b 30; mood b happy'],
+        ['Careful: the C in ACID is not the C in CAP. ^ Here: your rules hold. There: every reader sees the latest write.', 'big ACID’s C ≠ CAP’s C', 'mood d wow'],
+      ], won: 'Piece one. All or nothing, by the rules, undisturbed, and never forgotten.' },
+    { t: 'The lost update', piece: 'lost', set: 'a user -5 -1.6 Anna; b user.teal -5 2.6 Ben; d db 3.6 0.4 Stock: 10', show: '*', sky: 'dusk',
+      beats: [
+        ['There are ten cakes in stock. ^ Anna’s request reads ten. ^ Ben’s request reads ten too.', '', 'send d>a 10; @.9 note a I see 10', 'send d>b 10; @.9 note b I see 10'],
+        ['Anna buys one, and writes nine. ^ Ben buys one, and also writes nine. ^ Two cakes sold, but the stock only went down by one.', 'send a>d write 9; @1 label d Stock: 9', 'send b>d write 9; @1 label d Stock: 9', 'big 2 sold, stock says 9!; glow d red; mood d wow; shake'],
+        ['One update is lost. This is the classic bug, ^ and in Postgres and MySQL it is possible with the default settings. ^ Read, think, write is dangerous, whenever someone else can do the same.', 'big Lost update', 'big Possible by default!', 'big read → think → write = danger; note a ; note b'],
+      ], won: 'Piece two. Read, change, write: somebody else may have been faster.' },
+    { t: 'Isolation levels', piece: 'iso', set: 'g grid 0 0 5x2x3.2', show: '*',
+      beats: [
+        ['Databases offer levels of protection. Each one stops more kinds of ghosts. ^ Dirty read: you see something that is later taken back. Read committed stops it.', 'row g 0 .purple problem, stopped from', 'row g 1 dirty read, read committed; @.8 tint g 1,1 green'],
+        ['Non-repeatable read: the same row looks different the second time. ^ Phantom: the same search suddenly finds an extra row. ^ And write skew, which only serializable stops. We will meet it in a moment.', 'row g 2 row changes, repeatable read; @.8 tint g 2,1 green', 'row g 3 phantom row, serializable*; @.8 tint g 3,1 yellow', 'row g 4 write skew, serializable; @.8 tint g 4,1 red'],
+        ['How can readers and writers work at once? The database keeps several versions of a row. ^ It is called MVCC. Each reader sees a frozen photo, so readers do not block writers. ^ The price: old versions must be cleaned up, and one forgotten long transaction stops the cleaning.', '', 'big MVCC: every reader gets a snapshot', 'big One forgotten transaction blocks the cleanup'],
+      ], won: 'Piece three. A snapshot for everyone, but it does not stop every ghost.' },
+    { t: 'Write skew', piece: 'skew', set: 'a user -4.6 -1.4 Dr. Anna; b user.teal 4.6 -1.4 Dr. Ben; d db 0 1.6 On call: 2', show: '*',
+      beats: [
+        ['The rule: at least one doctor must be on call. Two are. ^ Both feel ill, and both look at the same moment. ^ Two on call? Good, then I can go.', '', 'send d>a 2 on call; send d>b 2 on call', 'say a 2? I can leave!; say b 2? I can leave!'],
+        ['Anna signs off herself. Ben signs off himself. ^ Different rows, so no conflict is seen. ^ And now nobody is on call.', 'send a>d Anna off; send b>d Ben off', 'big Different rows, no conflict', 'label d On call: 0; glow d red; sky storm; mood d wow; big Nobody on call!'],
+        ['Same bug: two bookings for one meeting room, or two people taking the same name. ^ The cures: serializable isolation, or lock something both must touch, like the room itself, ^ or a constraint in the database.', 'sky day; glow d off; big Also: double-booked room', 'big Serializable, or lock the shared parent', 'big Or a constraint; label d On call: 1; mood d happy'],
+      ], won: 'Piece four. Same reading, different writes: only serializable, a shared lock or a constraint helps.' },
+    { t: 'Four ways to protect a row', piece: 'protect', set: 'a user -5.4 -1.6 Anna; b user.teal -3.2 2.4 Ben; d db 3.8 0.4 qty 1; l lock 0 0.4 Lock', show: 'a b d',
+      beats: [
+        ['One. The atomic statement. ^ Subtract one, where quantity is at least one. The database does it in a single step. ^ One row changed means yes. Zero means sold out. Use this whenever it fits.', 'big 1. Atomic statement', 'big UPDATE … qty − 1 WHERE qty ≥ 1', 'good a>d; @.9 label d qty 0; @1 bad b>d sold out'],
+        ['Two. The pessimistic lock: select for update. ^ Anna holds the lock, Ben waits. ^ Good when fights are common and the work is short. Never hold it while you call another service.', 'big 2. Pessimistic lock; label d seat 7; show l', 'good a>l>d mine; note b waiting', 'note b ; send b>l; big Short work only!'],
+        ['Three. The optimistic lock. Nobody waits. ^ Both read version five. Anna saves, and the version becomes six. ^ Ben says: save, if it is still version five. It is not. So he reads again and retries.', 'hide l; big 3. Optimistic lock; label d version 5', 'note a v5; note b v5; good a>d save if v5; @1 label d version 6', 'bad b>d save if v5; @1.2 note b v6, retry'],
+        ['Four. A unique constraint: one seat, one show, one row. ^ The second insert simply fails. ^ Simple, and impossible to forget.', 'note a ; note b ; big 4. UNIQUE (seat, show); label d seat 7', 'good a>d insert; @.9 bad b>d insert', 'mood d happy; crown d'],
+        ['And deadlocks? Two transactions, each holding what the other needs. ^ Always lock in the same order, keep it short, and retry the one that gets killed.', 'big Deadlock; mood a angry; mood b angry; say a I need yours!; @1 say b No, yours!', 'big Lock in the same order; mood a ok; mood b ok'],
+      ], won: 'Piece five. Atomic if you can, unique if possible, optimistic for rare fights, pessimistic for common ones.' },
+    { t: 'Two-phase commit', piece: 'tpc', set: 'c bell 0 -2.4 Coordinator; a db.blue -4.4 1.8 Orders; b db.pink 0 1.8 Stock; d db.teal 4.4 1.8 Payments', show: '*', sky: 'mint',
+      beats: [
+        ['One transaction across several databases. How? ^ Phase one, the coordinator asks: can you do it? ^ Everyone prepares, locks its rows, and says yes.', '', 'send c>a can you?; send c>b can you?; send c>d can you?', 'good a>c yes; good b>c yes; good d>c yes; note a locked; note b locked; note d locked'],
+        ['Phase two: then do it! And all commit together.', 'good c>a commit; good c>b commit; good c>d commit; @1.2 note a ; @1.2 note b ; @1.2 note d'],
+        ['Truly atomic. But imagine the coordinator dies between the two phases. ^ Everybody has said yes, everybody holds locks, ^ and nobody may decide alone. So they wait. And wait.', 'note a locked; note b locked; note d locked', 'mood c dead; boom c', 'mood a sleep; mood b sleep; mood d sleep; big Stuck, holding locks'],
+        ['That is why it lives inside distributed databases, where the coordinator itself is replicated, ^ and rarely between separate services.', 'mood c ok; mood a ok; mood b ok; mood d ok; note a ; note b ; note d ; big Inside one database: fine', 'big Between services: avoid'],
+      ], won: 'Piece six. Ask everyone, then do it. Exact, but it can get stuck.' },
+    { t: 'The saga', piece: 'saga', set: 'o server.blue -5 0 Order; s server.pink -1.7 0 Stock; p server.teal 1.7 0 Payment; t truck 5 0 Shipping', show: '*',
+      beats: [
+        ['Between services we use a saga: a chain of small, local transactions. ^ Create the order. ^ Reserve the stock. ^ Charge the card.', '', 'mood o happy; note o created', 'good o>s next; @.9 note s reserved', 'send s>p next; @.9 mood p wow'],
+        ['The card is declined! There is no rollback here. ^ Instead we walk backwards and undo: ^ release the stock, ^ cancel the order.', 'bad s>p declined; mood p sad; note p declined', 'big Compensate, step by step', 'send p>s undo; @.9 note s released', 'send s>o undo; @.9 note o cancelled; mood o ok'],
+        ['Two styles. In orchestration, one coordinator gives the orders. Easy to follow. ^ In choreography, services react to each other’s events. Loose, but hard to see as a whole.', 'big Orchestration: one conductor', 'big Choreography: everyone listens'],
+        ['A clever rule for the order: first what can fail and is easy to undo, ^ last what cannot be undone, like shipping, or sending an email. ^ And if an undo fails? Retry until it works. So make it idempotent.', 'big First: can fail, easy to undo', 'big Last: cannot be undone; glow t yellow', 'big Undo must be safe to repeat'],
+      ], won: 'Piece seven. Small steps forward, and a tidy way back.' },
+    { t: 'The outbox', piece: 'outbox', set: 's server -5 0 Service; d db -0.6 0 Orders; x mail -0.6 3.8 Outbox table; r worker 2.8 1.8 Relay; q queue 5.6 -0.6 Kafka', show: 's d q',
+      beats: [
+        ['Last piece. Save the order, and tell the others by an event. ^ The order is saved, and then the service dies, before the event is sent. ^ The others never hear of it.', '', 'good s>d save; @1 mood s dead; @1 boom s', 'bad s>q event; big Saved, but nobody knows'],
+        ['You cannot write to a database and a queue in one transaction. ^ But you can write twice to the same database! ^ The order, and next to it a note in an outbox table. Both, or neither.', 'mood s ok; big Two systems, no shared transaction', 'show x', 'big One transaction, two tables; good s>d order; good s>x #mail event'],
+        ['A small relay reads the outbox, and publishes. ^ If it crashes, it sends again. So events may come twice, ^ and receivers must ignore duplicates.', 'show r; big ; good x>r>q #mail', 'send x>r>q #mail again', 'big At least once + ignore duplicates; mood r happy'],
+      ], won: 'Piece eight. Write the event next to the data, and post it later.' },
+  ],
+  finale: [
+    ['See the whole chain. ^ ACID protects you inside one database, ^ but lost updates and write skew slip through the default level.', '', 'glow acid green; pulse acid', 'send acid>lost; glow lost red; @.8 send lost>iso; @1.6 send iso>skew; @1.6 glow skew red'],
+    ['So you protect the row with one of four tools. ^ Then lost updates are gone, and skew as well.', 'send skew>protect; glow protect green; pulse protect', 'glow lost green; glow iso green; glow skew green'],
+    ['Across databases there is two-phase commit. ^ Across services, a saga with compensations, ^ and the outbox makes sure that the message really leaves.', 'send protect>tpc; glow tpc green', 'send tpc>saga; glow saga green', 'send saga>outbox; glow outbox green'],
+    ['In the interview, ask yourself at every write: ^ what if two come at once, and what if it stops halfway?', '', 'big Two at once? Stopped halfway?; mood * happy; confetti'],
+  ],
+  outro: 'That was transactions, the piece that keeps money and seats safe. Next, we make reading fast, with caching.',
+};

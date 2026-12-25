@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>3D videos · System Design</title>
+<link rel="stylesheet" href="assets/css/style.css">
+<script>try{var t=JSON.parse(localStorage.getItem("sd.theme"));if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+</head>
+<body data-page="videos">
+<main><div class="page-grid"><article class="content">
+<h1>3D videos</h1>
+<p class="lead">Every topic as a short animated film with voice-over and subtitles. Each video builds its topic piece by piece, then clicks the pieces together, and shows where that topic sits in the whole puzzle.</p>
+<p>New here? Start with <a href="watch.html?v=big-picture">the big picture</a>, then follow the list. Inside a video: space plays and pauses, the arrow keys jump 5 seconds, <b>c</b> switches subtitles and <b>f</b> goes full screen. On a phone, turn it sideways and use full screen.</p>
+<div id="vlist"></div>
+</article></div></main>
+<script src="assets/js/core.js"></script>
+<script type="module">
+import { CATALOG } from './assets/video/catalog.js';
+import { LENGTHS } from './assets/video/lengths.js';
+const { h, $, store } = SD, seen = store.get('vseen', {}), N = { big: 'The whole map', start: 'Start here', blocks: 'Building blocks', apply: 'Putting it together', cases: 'Interview questions' };
+for (const g in N) { const l = CATALOG.filter(c => c.group === g); $('#vlist').append(h('h2', { id: 'v-' + g }, N[g]), h('div', { class: 'vp-grid' }, l.map(c => h('a', { class: 'vp-card g-' + g, href: 'watch.html?v=' + c.id }, h('img', { src: `assets/video/thumbs/${c.id}.jpg`, alt: '', loading: 'lazy', width: 480, height: 270 }), h('span', null, h('b', null, c.title), h('small', null, `${Math.round((LENGTHS[c.id] || 0) / 60)} min` + (seen[c.id] ? ' · watched ✓' : ''))))))); }
+</script>
+</body>
+</html>

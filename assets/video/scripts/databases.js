@@ -1,0 +1,66 @@
+export default {
+  id: 'databases', title: 'Databases', tag: 'Types, indexes, engines, and how to grow',
+  board: [['types', 'db', 'Types'], ['model', 'doc', 'Modelling'], ['btree', 'tree', 'B-tree index'], ['comp', 'book', 'Composite index'], ['lsm', 'log', 'LSM tree'], ['col', 'screen', 'Rows or columns'], ['grow', 'building', 'Growing in order']],
+  intro: [
+    ['The database is usually the first thing that limits a system, and the hardest thing to change later.', ''],
+    ['So interviewers ask why. Why this one, why that index? After seven pieces, you will have the reasons.', 'pulse types; @.6 pulse btree; @1.2 pulse lsm'],
+  ],
+  chapters: [
+    { t: 'The family of databases', piece: 'types', set: 'r db.blue -5 -2 Relational; k key -1.7 -2 Key-value; w log 1.9 -2 Wide-column; d doc 5.2 -2 Document; s search -5 2.4 Search; t clock -1.7 2.4 Time-series; c screen 1.9 2.4 Column store; o bucket 5.2 2.4 Object store', show: '',
+      beats: [
+        ['Meet the family. ^ The relational database, like Postgres: transactions, joins, any question you like. This is your default. ^ Leave it only with a reason.', '', 'show r; mood r happy; glow r green', 'big Default: relational'],
+        ['Key value stores: give me the thing with this key, at any scale, and nothing else. ^ Wide-column, like Cassandra: enormous numbers of writes, sorted inside a partition. ^ Documents: nested objects that you read as a whole.', 'big ; show k', 'show w', 'show d'],
+        ['Search engines find words, but are never the source of truth. ^ Time series keep points over time. ^ Column stores add up billions of rows. ^ And object stores keep the big files.', 'show s', 'show t', 'show c', 'show o'],
+        ['How do you choose? Not by fashion. ^ Say what you read, what you write, and what must never go wrong. ^ For example: orders need transactions, two thousand writes a second fit on one machine, so Postgres.', '', 'big Access patterns + guarantees', 'big "Orders need transactions → PostgreSQL"; pulse r'],
+      ], won: 'Piece one. Start relational, and leave only for a reason you can say out loud.' },
+    { t: 'Modelling data', piece: 'model', set: 'g grid -3 0 3x2x2 ; h grid 3.4 0 3x2x2', show: 'g', sky: 'mint',
+      beats: [
+        ['In a relational database, put each fact in one place. ^ That is called normalising. Anna moves, and you change one row.', 'row g 0 .blue user, city; row g 1 Anna, Rome; row g 2 Ben, Oslo', 'cell g 1,1 .yellow Paris; big Each fact once'],
+        ['When a hot page needs it, you may store a copy. ^ But then say how the copy stays up to date.', 'big ; show h; row h 0 .blue order, city; row h 1 #81, Rome; row h 2 #82, Oslo', 'tint h 1,1 red; big A copy needs an update plan; @1.2 cell h 1,1 .green Paris'],
+        ['NoSQL turns it around: start from the question. ^ Latest fifty messages of a chat? ^ Then the chat is the partition, and inside it messages are sorted by time. One jump, and read along.', 'big Start from the query', 'big Latest 50 messages of chat 7; hide g; row h 0 .purple chat, message; row h 1 7, newest; row h 2 7, older', 'big PRIMARY KEY ((chat), message_id); tint h *,0 teal'],
+        ['The edge case: one chat with fifty million messages is one giant partition. ^ So add the month to the key, and it splits into bites.', 'big 50M messages in one partition!; tint h *,* red', 'big ((chat, month), message_id); row h 1 .green 7 / Dec, newest; row h 2 .teal 7 / Nov, older'],
+      ], won: 'Piece two. Facts once for SQL, one layout per question for NoSQL.' },
+    { t: 'The B-tree', piece: 'btree', set: 'r block.purple 0 -3.4 40 | 80; a block.blue -4 0 10 | 25; b block.blue 0 0 50 | 65; c block.blue 4 0 85 | 95; x block.gray -1.8 3.4 50-57; y block.gray 0 3.4 58-64; z block.gray 1.8 3.4 65-79; u search -5 3.4 Find 62', show: 'r a b c x y z',
+      beats: [
+        ['Find user sixty-two among a hundred million rows. ^ Without an index, the database reads them all. ^ With an index, it walks down a tree.', 'show u', 'big Full scan: 100,000,000 rows; mood u sad', 'big ; link r-a,r-b,r-c,b-x,b-y,b-z; mood u ok'],
+        ['At the top: sixty-two is between forty and eighty, so take the middle. ^ Next: it lies between fifty and sixty-five. ^ And there is the page, with sixty-two inside.', 'glow r yellow', 'glow r off; good r>b 62; @.7 glow b yellow', 'glow b off; good b>y 62; @.7 glow y green; @.7 mood u happy'],
+        ['Real pages hold hundreds of keys, so the tree is very flat. ^ Three or four steps reach a hundred million rows. ^ The leaves are sorted too, so a range just reads on to the right.', '', 'big 3 to 4 steps for 100 million rows', 'big Range: keep reading right; glow z green; send y>z'],
+        ['Then why not index everything? ^ Because every write must update every index, and each one eats memory.', 'big Every index slows every write', 'shake; mood u sad'],
+      ], won: 'Piece three. An index is a flat, sorted tree: a few hops instead of a full scan.' },
+    { t: 'Composite indexes', piece: 'comp', set: 'g grid -0.6 0 5x3x1.9; b book 5.2 0 Phone book', show: '*',
+      beats: [
+        ['An index can use several columns, like a phone book: ^ sorted by last name, and only then by first name.', 'row g 0 .purple city, age, name', 'row g 1 Oslo, 21, Ada; row g 2 Oslo, 35, Bo; row g 3 Rome, 19, Cy; row g 4 Rome, 40, Di'],
+        ['Find everybody in Rome: easy, they stand together. ^ In Rome and older than thirty: easy as well.', 'tint g 3,* green; tint g 4,* green; mood b happy', 'tint g 3,* white; big city = Rome AND age > 30'],
+        ['But age thirty-five alone? ^ They are scattered everywhere. A phone book does not help you find all the Johns. ^ That is the leftmost rule: an index works from its first column on.', 'tint g *,* white; big age = 35 ?', 'tint g *,1 red; mood b sad', 'big Leftmost column first; row g 0 .purple city, age, name'],
+        ['Order the columns like this: ^ first those you compare with equals, then the one with a range. ^ And if the index holds every column the query needs, the table is not touched at all. That is a covering index.', '', 'big Equality first, range last', 'big Covering index: table never touched; tint g *,* green; mood b happy'],
+        ['Is your index ignored? The usual suspects: ^ a function around the column, a search that starts with a wildcard, or a query that returns half the table anyway. ^ Look with explain analyze.', 'tint g *,* white; big Index ignored?', "big lower(email) · LIKE '%x' · half the table", 'big EXPLAIN ANALYZE'],
+      ], won: 'Piece four. Equality first, range last, and always from the left.' },
+    { t: 'The LSM tree', piece: 'lsm', set: 'w user -5.4 0 Writes; m cache -2 0 Memtable; l log -2 3.8 Log on disk; a doc.white 2 -2.6 File 1; b doc.white 4.4 -0.2 File 2; c doc.green 3 3.4 Merged; t skull.gray 6.2 3.4 Tombstone', show: 'w m',
+      beats: [
+        ['Some databases must swallow writes all day long. ^ They do not search for the right place. They just collect new values in memory, ^ and note them in a log, so a crash loses nothing.', '', 'flood w>m 8; note m sorted, in memory', 'show l; send m>l append'],
+        ['When memory is full, it is written out as one sorted file, in a single swoop. ^ Then the next one. ^ That is why writing is so fast: nothing is ever changed in place.', 'show a; good m>a flush; note m', 'show b; good m>b flush', 'big Append only = fast writes; mood m happy'],
+        ['Reading is the price. The newest value may sit in any file. ^ A small Bloom filter on each file says: definitely not here, skip me. ^ In the background, compaction merges old files into one.', 'big ; send w>m>a>b where is x?', 'note a not here!; note b maybe', 'show c; send a>c; send b>c; @1.2 hide a b; @1.2 note c compacted'],
+        ['The famous trap: deleting adds data. ^ A delete writes a tombstone, and reads must walk past all of them. ^ So never build a queue on an LSM store. It gets slower every hour.', 'show t', 'note t 10,000 of us', 'big No queues on Cassandra; mood w sad'],
+      ], won: 'Piece five. B-trees read predictably, LSM trees write fast.' },
+    { t: 'Rows or columns', piece: 'col', set: 'g grid 0 0 4x4x1.8', show: '*', sky: 'dusk',
+      beats: [
+        ['The same table can be stored in two ways. ^ A row store keeps each row together. ^ Show me order seven: one read, everything there.', 'row g 0 .purple order, user, item, price; row g 1 7, Ada, tea, 4; row g 2 8, Bo, mug, 9; row g 3 9, Cy, cake, 6', 'tint g 1,* green; big Row store: one order', 'big OLTP: your app'],
+        ['A column store keeps each column together. ^ Add up all prices: it reads just one column, and skips the rest. ^ And similar values next to each other compress beautifully.', 'tint g 1,* white; big Column store', 'tint g 1,3 green; tint g 2,3 green; tint g 3,3 green; big SUM(price)', 'big OLAP: analytics, compresses well'],
+        ['So the app lives on the row store, ^ and a pipeline copies the data to a column store for the analysts. ^ Never run the big report on the production database.', 'tint g *,* blue', 'tint g *,* teal', 'big No big reports on production!; shake'],
+      ], won: 'Piece six. Rows for the app, columns for the sums.' },
+    { t: 'Growing, in the right order', piece: 'grow', set: 's sign -3.6 -1 Fix the query / + index; u crowd -5.4 2.8 Traffic; d db 1.2 0.6 Database; c cache -1.8 2.8 Cache; r db.teal 4.8 -1.4 Replica; x db.orange 4.8 2.8 Shard', show: 's u d', sky: 'day',
+      beats: [
+        ['The database is slow. Do not shout sharding! Go in order. ^ First, fix the query and add the index. ^ Then a connection pool: Postgres starts a process per connection, and five thousand of them hurt.', 'mood d sad; flood u>d 8', 'glow s green; mood d ok', 'label s Connection pool / e.g. PgBouncer'],
+        ['Then a bigger machine. Unfashionable, and very effective. ^ Then a cache for repeated reads, ^ then read replicas.', 'label s Bigger machine; size d 1.35; mood d happy', 'label s Cache; show c; good u>c hit', 'label s Read replicas; show r; good d>r copy'],
+        ['Then move one heavy table to its own database, and archive the old rows. ^ And only at the very end: shard.', 'label s Split by function / archive old data', 'label s Last: shard; show x; link d-x; mood x wow'],
+        ['Changing a table with a billion rows, without downtime? Expand and contract. ^ Add the new column, write both, backfill in small steps, ^ switch the reads, then drop the old one.', 'label s Expand / and contract; big Expand and contract', 'big Add → write both → backfill', 'big Switch reads → drop old; mood d happy'],
+      ], won: 'Piece seven. Cheap fixes first, sharding last.' },
+  ],
+  finale: [
+    ['Look how it fits. ^ You choose the type from the access patterns, ^ and model the data around the questions.', '', 'glow types green; pulse types', 'send types>model; glow model green'],
+    ['Indexes make those questions fast: ^ a B-tree walk, with the columns in the right order.', 'send model>btree; glow btree green', 'send btree>comp; glow comp green'],
+    ['Underneath sits an engine: LSM if you mostly write. ^ Columns if you mostly add up. ^ And when it gets big, you grow it step by step.', 'send comp>lsm; glow lsm green', 'send lsm>col; glow col green', 'send col>grow; glow grow green'],
+    ['For every data store you draw, be ready to say three things: ^ why this type, what is the key, and which indexes.', '', 'big Why this type? What key? Which index?; mood * happy; confetti'],
+  ],
+  outro: 'That was databases. But what if two people change the same row at the same moment? Next piece: transactions.',
+};

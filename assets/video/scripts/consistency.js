@@ -1,0 +1,71 @@
+export default {
+  id: 'consistency', title: 'Consistency, time and consensus', tag: 'What is true, when nobody sees everything?',
+  board: [['cap', 'scale', 'CAP'], ['unknown', 'ghost', 'You cannot know'], ['levels', 'building', 'Levels'], ['clocks', 'clock', 'Clocks lie'], ['raft', 'flag', 'Consensus'], ['lease', 'lock', 'Leases and fencing'], ['gossip', 'crowd', 'Gossip'], ['local', 'phone', 'CRDTs, local-first']],
+  intro: [
+    ['On one machine, asking for the current value is easy. On ten machines, it is one of the hardest questions there is.', ''],
+    ['This topic sounds scary. It is not, if you take it in small pieces. Here come eight of them.', 'pulse cap; @.6 pulse clocks; @1.2 pulse raft'],
+  ],
+  chapters: [
+    { t: 'CAP', piece: 'cap', set: 'a user -5.4 0 Anna; x db.blue -1.8 0 Paris; y db.pink 1.8 0 Tokyo; b user.teal 5.4 0 Ben', show: '*',
+      beats: [
+        ['Two copies of your data, Paris and Tokyo. ^ Normally they talk, and all is well.', 'note x 10; note y 10', 'good x>y in sync; good y>x in sync'],
+        ['Then the cable breaks. That is a partition. ^ Anna writes eleven in Paris. ^ Ben asks Tokyo. What should Tokyo say?', 'bad x>y; @1 unlink x-y; sky dusk; big Partition', 'send a>x 11; @.9 note x 11', 'send b>y value?; mood y wow'],
+        ['Tokyo can say: sorry, I cannot be sure. That is CP: correct, but not available. ^ Or it says ten, which may be old. That is AP: available, but maybe wrong.', 'big CP: error rather than wrong; bad y>b sorry', 'big AP: old rather than nothing; good y>b 10'],
+        ['So it is not pick two of three. Cables do break. The real choice is C or A, while the network is split. ^ And you choose per feature: checkout is CP, the product page is AP. ^ Even without a break, you trade speed against consistency. That addition is called PACELC.', 'big During a partition: C or A?', 'big Checkout: CP · Product page: AP', 'big Else: latency or consistency (PACELC); sky day'],
+      ], won: 'Piece one. When the network splits, choose: refuse, or risk being old.' },
+    { t: 'You cannot know', piece: 'unknown', set: 'a server -5 0 You; n cloud 0 0 Network; b server.pink 5 0 Other server', show: '*', sky: 'dusk',
+      beats: [
+        ['You send a request, and nothing comes back. What happened? ^ Maybe the request was lost. ^ Maybe the server crashed. ^ Maybe it did the work, and only the answer got lost. ^ From here, all three look exactly the same.', '', 'bad a>n; note a silence', 'send a>n>b; @1.4 mood b dead', 'mood b ok; bad b>n done!', 'big Silence looks always the same; mood a wow'],
+        ['So a timeout is a guess, never a proof. ^ Too short, and you call healthy servers dead. Too long, and users wait.', 'big Timeout = a guess', 'note a too short? too long?'],
+        ['A server cannot even trust itself. After a long pause it may believe it is still the boss. ^ That is why the majority decides, and not the single node.', 'mood b sleep; note b still the leader?', 'big The majority decides'],
+      ], won: 'Piece two. Silence proves nothing, so design for not knowing.' },
+    { t: 'Levels of consistency', piece: 'levels', set: 'g grid 0 0 5x2x4', show: '*',
+      beats: [
+        ['Consistency is a ladder. ^ On top, linearizable: it behaves as if there were only one copy. For locks, unique names and balances. ^ It costs a round trip to a majority.', '', 'row g 0 .purple linearizable, locks and balances', 'big Costs a trip to the majority'],
+        ['Causal: causes come before effects. The reply never shows up before the comment. ^ Read your writes: you at least see your own changes.', 'big ; row g 1 .blue causal, comment before reply', 'row g 2 .teal read your writes, profile edit'],
+        ['And at the bottom, eventual: if nobody writes any more, all copies agree some day. ^ Cheapest of all, and perfect for likes.', 'row g 3 .green eventual, likes and views', 'big Cheapest; row g 4 cheaper ↓, stronger ↑'],
+        ['Do not mix up two words. ^ Serializable is about whole transactions. ^ Linearizable is about one value, and real time.', 'big Not the same!', 'big Serializable: transactions, one by one', 'big Linearizable: one value, always the latest'],
+      ], won: 'Piece three. Use the weakest level that nobody gets hurt by.' },
+    { t: 'Clocks lie', piece: 'clocks', set: 'a clock.blue -4.6 -1 Server A; b clock.pink 4.6 -1 Server B; d db 0 2.4 Database', show: '*',
+      beats: [
+        ['Two servers, two clocks. ^ They differ by some milliseconds, sometimes by seconds, and they may even jump back. ^ So a later timestamp does not prove a later event.', '', 'note a 12:00:05; note b 12:00:01', 'send a>d A first, 12:00:05; @1.4 send b>d B second, 12:00:01; big Later event, earlier time!'],
+        ['With last write wins, B’s newer change is thrown away. ^ Never decide what is correct by the clock on the wall.', 'mood d wow; bad b>d thrown away', 'big Never trust the wall clock'],
+        ['Use counters instead. A Lamport clock: count up, and pass the number on. If A caused B, A has the smaller number. ^ A vector clock keeps one counter per server, so it can also say: these two happened side by side.', 'note a 1; send a>b 1; @1 note b 2; big Lamport clock', 'note a [2, 0]; note b [1, 1]; big Vector clock: neither is first'],
+        ['And Google Spanner? It uses atomic clocks and GPS, knows how wrong they could be, ^ and simply waits until that uncertainty is over.', 'big TrueTime: 12:00:00 ± a few ms', 'mood d sleep; note d waiting it out'],
+      ], won: 'Piece four. Order things by counters, not by clocks.' },
+    { t: 'Consensus with Raft', piece: 'raft', set: 'a server.blue 3<90 0 Node 1; b server.pink 3.4<18 0.4 Node 2; c server.teal 3.4<306 0.6 Node 3; d server.green 3.4<234 0.6 Node 4; e server.orange 3.4<162 0.4 Node 5', show: '*',
+      beats: [
+        ['Five servers must agree, even if some die. ^ They need a leader. ^ One gets impatient first, and asks: vote for me, term one!', '', 'big Raft: elect a leader', 'big ; say a Vote for me!; send a>b; send a>c; send a>d; send a>e; note a term 1'],
+        ['Each server votes only once per term. Three of five is a majority. ^ We have a leader.', 'good b>a yes; good c>a yes; good d>a yes', 'crown a; mood a happy; big Majority: 3 of 5'],
+        ['Now every write goes to the leader. ^ It sends the entry to all. ^ As soon as a majority has it, the entry is safe, and the leader says done.', 'note a x = 5', 'send a>b x = 5; send a>c x = 5; send a>d x = 5; send a>e x = 5', 'note b x = 5; note c x = 5; mood e sleep; big On a majority = committed'],
+        ['The leader dies. ^ The others notice the silence, and vote again, in term two. ^ Only a server with all committed entries can win. So nothing is lost.', 'mood a dead; uncrown a; boom a; note a', 'send b>c vote; send b>d vote; note b term 2', 'crown b; mood b happy; big Nothing committed is lost'],
+        ['Why five, or three? ^ Three survive one failure, five survive two. ^ Four? A majority of four is three, so four also survive only one. The extra one is wasted. ^ In the interview, just say: I use etcd or ZooKeeper for this.', '', 'big 2f + 1 machines survive f failures', 'big 4 is no better than 3', 'big "I’d use etcd or ZooKeeper"'],
+      ], won: 'Piece five. A leader, a majority, one log for all.' },
+    { t: 'Leases and fencing', piece: 'lease', set: 'a worker.blue -5 -1.6 Worker A; b worker.pink -5 2.8 Worker B; l lock 0 -1.6 Lock, 30 s; s bucket 4.6 0.8 Storage', show: '*', sky: 'dusk',
+      beats: [
+        ['Only one worker may do the job. So it takes a lock. ^ The lock needs an expiry time. Otherwise a dead worker blocks everyone for ever.', 'good a>l mine!; @1 note a token 33', 'big Lock with a time limit = lease'],
+        ['But now worker A falls asleep, in a long garbage collection. ^ The lock runs out, and B gets it. ^ Then A wakes up, still thinks the lock is his, and writes!', 'mood a sleep; note l expired', 'good b>l mine!; @1 note b token 34; @1 note l held by B', 'mood a ok; send a>s write; big Two holders!; mood s wow'],
+        ['The cure you already know: a fencing token, a number that grows with each lock. ^ The storage has seen thirty-four, ^ so it refuses thirty-three.', 'big Fencing token', 'good b>s 34; @1 note s seen: 34', 'bad a>s 33; mood s happy'],
+        ['A Redis lock is fine for avoiding double work. ^ For correctness, use a lease with fencing, or simply a unique key in your database. ^ And when you release a Redis lock, first check that it is still yours.', 'big Redis lock: saves work', 'big Fencing or a unique key: correct', 'big Release only your own lock'],
+      ], won: 'Piece six. Locks expire, sleepers wake up, tokens keep order.' },
+    { t: 'Gossip', piece: 'gossip', set: 'a server.blue -4.6 -2 1; b server.pink -1.4 -2.4 2; c server.teal 1.8 -2.4 3; d server.green 5 -1.8 4; e server.orange -3.4 2.2 5; f server.purple 0.2 2.4 6; g server.blue 3.6 2.2 7', show: '*', sky: 'mint',
+      beats: [
+        ['A thousand servers. Who is alive? A central list would be a bottleneck. ^ So they gossip, like in a village.', 'mood g dead', 'big Gossip'],
+        ['Each second, everybody tells a few random others what they know. ^ One knows it, ^ then two, ^ then four. After about log N rounds, everyone knows.', 'glow d yellow; note d 7 is down', 'send d>c; @.9 glow c yellow', 'send c>b; send d>f; @.9 glow b yellow; @.9 glow f yellow', 'send b>a; send f>e; @.9 glow a yellow; @.9 glow e yellow'],
+        ['No centre, and nothing to overload. ^ But the news arrives sooner or later. It spreads knowledge. It does not make an agreement.', 'big Membership and failure detection', 'big Eventual knowledge, not agreement'],
+      ], won: 'Piece seven. Gossip spreads news. It does not take votes.' },
+    { t: 'CRDTs and local-first', piece: 'local', set: 'a phone.pink -4.8 -1 Phone; b phone.teal 4.8 -1 Tablet; s cloud 0 2.2 Sync', show: '*',
+      beats: [
+        ['Two devices, both offline, both counting likes. ^ Each one counts only its own: two on the phone, three on the tablet. ^ To merge, take the larger number per device, and add up. Five!', 'mood s sleep', 'note a phone 2; note b tablet 3', 'mood s happy; send a>s 2; send b>s 3; @1 big 2 + 3 = 5'],
+        ['Merge twice, or in the other order: still five. ^ Data that merges by itself like this is called a CRDT. Counters, sets, even shared text.', 'send b>s 3 again; send a>s 2; @1 big Still 5', 'big CRDT: any order, same result; mood a happy; mood b happy'],
+        ['Local-first apps are built on this idea. They read and write on the device, and sync in the background. It feels instant. ^ But some rules need everybody. Only one booking per room cannot be checked offline. ^ So mark it as pending, and let the server decide.', 'big Local-first: write here, sync later', 'note a room 5?; note b room 5?; mood s wow', 'note a confirmed; note b sorry, taken; big Pending until the server says yes'],
+      ], won: 'Piece eight. Some data merges itself. Some rules still need a judge.' },
+  ],
+  finale: [
+    ['Look at the board. ^ When the network splits, you choose between C and A, ^ because from silence you can never know.', '', 'glow cap green; pulse cap', 'send cap>unknown; glow unknown green'],
+    ['So you pick a level for each feature, ^ and you order things by counters, not clocks.', 'send unknown>levels; glow levels green', 'send levels>clocks; glow clocks green'],
+    ['Where everyone must agree, a majority decides. ^ Leases and tokens keep old leaders out.', 'send clocks>raft; glow raft green', 'send raft>lease; glow lease green'],
+    ['And where agreement is not needed, gossip and self-merging data are cheap and fast. ^ The golden question: if this value is five seconds old, does anyone lose money, a seat, or access?', 'send lease>gossip; @.9 send gossip>local; glow gossip green; glow local green', 'big 5 seconds old: does anyone get hurt?; mood * happy; confetti'],
+  ],
+  outro: 'That was the hardest piece of the puzzle, and you have it. Next: how services pass work to each other, with queues and logs.',
+};

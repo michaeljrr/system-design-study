@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Watch · System Design</title>
+<link rel="stylesheet" href="assets/css/style.css">
+<script>try{var t=JSON.parse(localStorage.getItem("sd.theme"));if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+</head>
+<body data-page="videos">
+<main><div class="page-grid"><article class="content">
+<h1 id="vtitle">Video</h1>
+<p class="lead" id="vtag"></p>
+<div id="player"></div>
+<div class="vp-links" id="vlinks"></div>
+<h2 id="chapters">Chapters</h2>
+<div id="vchapters" class="vp-chapters"></div>
+<h2 id="transcript">Transcript</h2>
+<p class="small">Click a sentence to jump to it.</p>
+<div id="vtext" class="vp-text"></div>
+</article></div></main>
+<script src="assets/js/core.js"></script>
+<script type="module">
+import { CATALOG } from './assets/video/catalog.js';
+import { mount } from './assets/video/player.js';
+const { h, $ } = SD, q = new URLSearchParams(location.search).get('v'), i = Math.max(0, CATALOG.findIndex(c => c.id === q)), c = CATALOG[i], page = SD.PAGES.find(p => p.id === (c.page || c.id));
+document.title = c.title + ' (video) · System Design'; $('#vtitle').textContent = c.title;
+const root = $('#player'), P = await mount(root, c.id), clock = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+$('#vtag').textContent = P.v.tag;
+const go = t => { P.go(t + 0.05); P.audio.play().catch(() => {}); root.scrollIntoView({ block: 'center' }); };
+if (page) $('#vlinks').append(h('a', { class: 'btn', href: page.file }, 'Read the page: ' + page.title));
+if (CATALOG[i + 1]) $('#vlinks').append(h('a', { class: 'btn', href: 'watch.html?v=' + CATALOG[i + 1].id }, 'Next video: ' + CATALOG[i + 1].title));
+$('#vlinks').append(h('a', { class: 'btn', href: 'videos.html' }, 'All videos'));
+P.tl.marks.forEach((m, k) => $('#vchapters').append(h('button', { type: 'button', onclick: () => go(m.t) }, h('b', null, clock(m.t)), ' ' + m.title)));
+let ch = null; const spans = P.tl.beats.map((b, k) => { if (b.chapter !== ch && b.kind === 'chapter') { ch = b.chapter; $('#vtext').append(h('h3', null, P.v.chapters[ch].t)); } if (b.kind === 'finale' && ch !== 'f') { ch = 'f'; $('#vtext').append(h('h3', null, 'The big picture')); } const s = h('p', { onclick: () => go(b.t0) }, b.text); $('#vtext').append(s); return s; });
+root.addEventListener('beat', e => spans.forEach((s, k) => s.classList.toggle('on', k === e.detail)));
+</script>
+</body>
+</html>

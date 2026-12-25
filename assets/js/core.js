@@ -5,6 +5,7 @@
 
   const PAGES = [
     { id: 'home', file: 'index.html', title: 'Home', short: 'Home' },
+    { id: 'videos', file: 'videos.html', title: '3D videos', short: 'Videos' },
     { id: 'framework', file: 'framework.html', title: 'The interview method', short: 'Method', group: 'start' },
     { id: 'estimation', file: 'estimation.html', title: 'Back-of-the-envelope estimation', short: 'Estimation', group: 'start' },
     { id: 'decide', file: 'decide.html', title: 'What to use when', short: 'What to use when', group: 'start' },
@@ -49,7 +50,7 @@
     { id: 'cheatsheet', file: 'cheatsheet.html', title: 'Cheat sheet & glossary', short: 'Cheat sheet', group: 'practice' },
   ];
   const GROUPS = [
-    { name: null, ids: ['home'] },
+    { name: null, ids: ['home', 'videos'] },
     ...[['start', 'Start here'], ['blocks', 'Building blocks'], ['apply', 'Putting it together'], ['cases', 'Interview questions'], ['practice', 'Practice']]
       .map(([k, name]) => ({ name, ids: PAGES.filter(p => p.group === k).map(p => p.id) })),
   ];
@@ -276,6 +277,15 @@
       slot.append(statusPicker(pageId), reviewStar(pageId),
         h('a', { class: 'pill link', href: `quiz.html?topic=${pageId}` }, 'Quiz this page'),
         h('a', { class: 'pill link', href: `flashcards.html?deck=${pageId}` }, 'Flashcards'));
+    }
+    // ----- 3D video card under the status row -----
+    if (slot && page.group && page.group !== 'practice') {
+      const vids = pageId === 'more-designs' ? [['more-infra', 'Storage and tools'], ['more-social', 'Social and media'], ['more-commerce', 'Commerce and finance'], ['more-maps', 'Maps, mail and money']] : [[pageId, page.title]];
+      let after = slot;
+      for (const [id, title] of vids) {
+        const a = h('a', { class: 'vp-teaser', href: 'watch.html?v=' + id }, h('img', { src: `assets/video/thumbs/${id}.jpg`, alt: '', width: 480, height: 270 }), h('span', null, h('b', null, '▶ Watch: ' + title), h('small', null, 'Animated 3D video with voice-over and subtitles')));
+        after.after(a); after = a;
+      }
     }
     const i = STUDY.findIndex(p => p.id === pageId);
     if (content && i >= 0) {
